@@ -1,0 +1,56 @@
+# TLS_EMAIL is optional. Leaving it unset is valid: Caddy issues certificates
+# without registering an ACME account email, and no personal address is baked in.
+{$CADDY_SITE_ADDRESS::80} {
+	# Authentication endpoints.
+	handle /auth/* {
+		reverse_proxy backend:8000 {
+			flush_interval -1
+		}
+	}
+
+	# API (including SSE chat streams).
+	handle /api/* {
+		reverse_proxy backend:8000 {
+			flush_interval -1
+		}
+	}
+
+	# Authenticated, signed file downloads.
+	handle /uploads/* {
+		reverse_proxy backend:8000 {
+			flush_interval -1
+		}
+	}
+
+	handle /healthz {
+		reverse_proxy backend:8000
+	}
+
+	handle /readyz {
+		reverse_proxy backend:8000
+	}
+
+	# Interactive API documentation (loopback-only service, proxied here).
+	handle /docs* {
+		reverse_proxy backend:8000
+	}
+
+	handle /redoc* {
+		reverse_proxy backend:8000
+	}
+
+	handle /openapi.json {
+		reverse_proxy backend:8000
+	}
+
+	# Everything else is the single-page frontend.
+	handle {
+		reverse_proxy frontend:80
+	}
+
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+	}
+}

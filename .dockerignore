@@ -1,0 +1,24 @@
+.git
+.gitignore
+.freebuff
+.env
+.env.*
+!.env.example
+!.env.production.example
+**/.venv
+**/__pycache__
+**/*.pyc
+frontend/node_modules
+frontend/dist
+**/node_modules
+**/dist
+backups
+uploads
+recovery_snapshot_*
+**/*.db
+**/*.sqlite
+.backup_encryption_key
+.recovery_snapshot_ts
+
+# Local test artifacts and temporary runtime files
+.runtime

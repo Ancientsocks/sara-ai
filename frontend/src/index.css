@@ -1,0 +1,205 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --c-bg: 247 249 252;
+  --c-surface: 255 255 255;
+  --c-elevated: 241 245 249;
+  --c-line: 209 217 229;
+  --c-ink: 15 23 42;
+  --c-muted: 100 116 139;
+  --c-accent: 124 58 237;
+  --c-accent2: 8 145 178;
+}
+
+.dark {
+  --c-bg: 9 12 20;
+  --c-surface: 16 21 32;
+  --c-elevated: 24 31 46;
+  --c-line: 45 55 75;
+  --c-ink: 228 233 245;
+  --c-muted: 138 150 172;
+  --c-accent: 139 92 246;
+  --c-accent2: 34 211 238;
+}
+
+@layer base {
+  * {
+    border-color: rgb(var(--c-line) / 0.6);
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    @apply bg-bg text-ink font-sans antialiased;
+    background-image:
+      radial-gradient(70rem 40rem at 110% -10%, rgb(var(--c-accent) / 0.14), transparent 60%),
+      radial-gradient(50rem 30rem at -10% 110%, rgb(var(--c-accent2) / 0.1), transparent 60%);
+    background-attachment: fixed;
+  }
+
+  ::selection {
+    background: rgb(var(--c-accent) / 0.35);
+  }
+
+  *:focus-visible {
+    outline: 2px solid rgb(var(--c-accent) / 0.8);
+    outline-offset: 2px;
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: rgb(var(--c-line) / 0.8);
+    border-radius: 999px;
+    border: 3px solid transparent;
+    background-clip: content-box;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
+
+@layer components {
+  .card {
+    @apply rounded-2xl border border-line/60 bg-surface/80 backdrop-blur-sm;
+  }
+
+  .input {
+    @apply w-full rounded-xl border border-line/70 bg-bg/60 px-3.5 py-2.5 text-sm text-ink
+      placeholder:text-muted/70 transition focus:border-accent/60 focus:outline-none
+      focus:ring-2 focus:ring-accent/20 disabled:opacity-50;
+  }
+
+  .label {
+    @apply mb-1.5 block text-xs font-medium uppercase tracking-wider text-muted;
+  }
+
+  .chip {
+    @apply inline-flex items-center gap-1.5 rounded-full border border-line/70 bg-elevated/60
+      px-2.5 py-1 text-xs font-medium text-muted;
+  }
+
+  .nav-item {
+    @apply flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-muted
+      transition hover:bg-elevated/70 hover:text-ink;
+  }
+
+  .nav-item-active {
+    @apply bg-elevated text-ink shadow-sm;
+  }
+
+  .divider {
+    @apply h-px w-full bg-line/60;
+  }
+
+  .table-head {
+    @apply px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-muted;
+  }
+
+  .table-cell {
+    @apply px-4 py-3 text-sm text-ink;
+  }
+}
+
+/* Markdown rendering */
+.md {
+  @apply text-[0.95rem] leading-7 text-ink;
+  word-break: break-word;
+}
+.md > * + * {
+  @apply mt-3;
+}
+.md h1 {
+  @apply mt-6 text-xl font-semibold;
+}
+.md h2 {
+  @apply mt-5 text-lg font-semibold;
+}
+.md h3 {
+  @apply mt-4 text-base font-semibold;
+}
+.md a {
+  @apply text-accent2 underline underline-offset-2 hover:text-accent;
+}
+.md ul {
+  @apply list-disc space-y-1 pl-5;
+}
+.md ol {
+  @apply list-decimal space-y-1 pl-5;
+}
+.md blockquote {
+  @apply border-l-2 border-accent/50 pl-4 text-muted;
+}
+.md table {
+  @apply w-full border-collapse text-sm;
+}
+.md th,
+.md td {
+  @apply border border-line/60 px-3 py-2 text-left align-top;
+}
+.md th {
+  @apply bg-elevated/60 font-semibold;
+}
+.md :not(pre) > code {
+  @apply rounded-md border border-line/60 bg-elevated/80 px-1.5 py-0.5 font-mono text-[0.85em] text-accent2;
+}
+.md pre {
+  @apply overflow-x-auto rounded-xl border border-line/60 bg-[#0a0e17] p-4 text-[0.85rem] leading-6 text-slate-200;
+}
+.md pre code {
+  @apply bg-transparent p-0 font-mono;
+}
+
+/* highlight.js tokens (theme-aware, no external stylesheet) */
+.hljs-comment,
+.hljs-quote {
+  @apply text-slate-500 italic;
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-literal,
+.hljs-doctag {
+  color: #c792ea;
+}
+.hljs-string,
+.hljs-regexp,
+.hljs-addition {
+  color: #9ece6a;
+}
+.hljs-number,
+.hljs-symbol,
+.hljs-bullet {
+  color: #ff9e64;
+}
+.hljs-title,
+.hljs-section,
+.hljs-name,
+.hljs-selector-id,
+.hljs-selector-class {
+  color: #7aa2f7;
+}
+.hljs-attr,
+.hljs-attribute,
+.hljs-variable,
+.hljs-template-variable {
+  color: #e0af68;
+}
+.hljs-built_in,
+.hljs-type {
+  color: #2ac3de;
+}
+.hljs-deletion {
+  color: #f7768e;
+}
+
+.light .md pre {
+  @apply bg-[#0f172a];
+}
