@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.config import settings
 from core.database import get_db
-from core.dependencies import get_current_user
+from core.dependencies import get_current_user, get_current_user_pending_allowed
 from core.rate_limit import client_key, rate_limiter
 from core.security import (
     create_access_token,
@@ -128,8 +128,15 @@ async def signup(
     await db.refresh(user)
 
     if not bootstrap:
-        response.status_code = status.HTTP_403_FORBIDDEN
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=PENDING_DETAIL)
+        # Issue a limited session so the waiting screen can detect approval
+        # without forcing the member to sign in again. Protected endpoints still
+        # reject unapproved accounts until an administrator approves them.
+        token, expires_in = create_access_token(str(user.id))
+        refresh, _ = await auth_service.issue_refresh_token(db, user)
+        await db.commit()
+        _set_refresh_cookie(response, request, refresh)
+        response.status_code = status.HTTP_202_ACCEPTED
+        return _token_response(user, token, expires_in, refresh)
 
     token, expires_in = create_access_token(str(user.id))
     refresh, _ = await auth_service.issue_refresh_token(db, user)
@@ -212,11 +219,14 @@ async def refresh(
             status_code=status.HTTP_403_FORBIDDEN,
             detail={"status": "disabled", "message": "This account has been disabled."},
         )
+    # Pending accounts keep their limited session so the waiting screen can
+    # detect approval without another login; protected endpoints still reject them.
     if not user.is_approved:
-        await auth_service.revoke_all_for_user(db, row.user_id)
+        new_refresh = await auth_service.rotate_refresh_token(db, row, user)
         await db.commit()
-        _clear_refresh_cookie(response)
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=PENDING_DETAIL)
+        token, expires_in = create_access_token(str(user.id))
+        _set_refresh_cookie(response, request, new_refresh)
+        return _token_response(user, token, expires_in, new_refresh)
 
     new_refresh = await auth_service.rotate_refresh_token(db, row, user)
     await db.commit()
@@ -248,7 +258,7 @@ async def logout(
 
 
 @router.get("/me", response_model=UserEnvelope)
-async def me(user: User = Depends(get_current_user)) -> UserEnvelope:
+async def me(user: User = Depends(get_current_user_pending_allowed)) -> UserEnvelope:
     return UserEnvelope(user=user)
 
 

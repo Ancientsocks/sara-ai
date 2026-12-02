@@ -110,6 +110,7 @@ export interface ConnectionTestResult {
   latency_ms: number;
   models_discovered: number;
   message: string;
+  stage?: string | null;
   chat_ok: boolean | null;
   chat_model: string | null;
   error: Record<string, unknown> | null;

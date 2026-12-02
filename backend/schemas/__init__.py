@@ -188,6 +188,7 @@ class ConnectionTestResultOut(BaseModel):
     latency_ms: int
     models_discovered: int
     message: str
+    stage: Optional[str] = None
     chat_ok: Optional[bool] = None
     chat_model: Optional[str] = None
     error: Optional[Dict[str, Any]] = None
@@ -215,6 +216,27 @@ class ModelInfoOut(BaseModel):
 class ModelListResponse(BaseModel):
     model_count: int
     models: List[ModelInfoOut]
+
+
+class ModelRouteRequest(BaseModel):
+    task_type: str = "general"
+    preference: Literal[
+        "auto", "free_only", "lowest_cost", "fastest", "best_quality",
+        "specific_provider", "specific_model",
+    ] = "auto"
+    provider: Optional[str] = None
+    model_id: Optional[str] = None
+    require_tools: Optional[bool] = None
+    require_vision: Optional[bool] = None
+    min_context: Optional[int] = None
+
+
+class ModelRouteResponse(BaseModel):
+    selected: Optional[ModelInfoOut] = None
+    reason: str
+    fallbacks: List[ModelInfoOut] = []
+    task_type: str
+    preference: str
 
 
 # --- Conversations ------------------------------------------------------------------

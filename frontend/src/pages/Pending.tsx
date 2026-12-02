@@ -1,5 +1,5 @@
 import { Clock, RefreshCw } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 
 import { AuthLayout } from "../components/AuthLayout";
@@ -16,6 +16,18 @@ export default function Pending() {
   const email = (location.state as { email?: string })?.email ?? user?.email ?? "";
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (status !== "authenticated" || user?.is_approved !== false) return;
+    const timer = window.setInterval(() => {
+      void refreshUser().then(() => {
+        if (useAuth.getState().user?.is_approved) {
+          navigate("/chat", { replace: true });
+        }
+      });
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [status, user?.is_approved, refreshUser, navigate]);
 
   if (status === "authenticated" && user?.is_approved !== false) {
     return <Navigate to="/chat" replace />;

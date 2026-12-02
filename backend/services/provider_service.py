@@ -133,12 +133,52 @@ async def run_connection_test(
     """Truthful connectivity test: a success requires a real provider response."""
 
     started = time.perf_counter()
-    adapter = build_adapter(build_config(provider))
-    models = []
+    spec = get_spec(provider.provider_type)
+    requires_key = bool(spec.requires_api_key) if spec else False
+    models: List[Any] = []
     chat_ok: Optional[bool] = None
     chat_model: Optional[str] = None
     error_payload: Optional[Dict] = None
+    stage = "config"
 
+    # Level 1: local configuration validation (instantaneous).
+    base_url = resolved_base_url(provider)
+    if not base_url or not base_url.lower().startswith(("http://", "https://")):
+        error_payload = {"message": "Base URL must be a full http:// or https:// URL."}
+    if requires_key and not decrypt_secret(provider.api_key_encrypted):
+        error_payload = {"message": "An API key is required for this provider."}
+    extra = provider.extra_config or {}
+    auth_method = str(extra.get("auth_method") or "bearer")
+    if auth_method == "header" and not extra.get("api_key_header"):
+        error_payload = {"message": "A custom API key header name is required."}
+    if error_payload:
+        latency_ms = int((time.perf_counter() - started) * 1000)
+        provider.last_tested_at = utcnow()
+        provider.last_test_ok = False
+        provider.last_test_message = error_payload["message"]
+        return {
+            "ok": False,
+            "provider": provider.name,
+            "latency_ms": latency_ms,
+            "models_discovered": 0,
+            "message": error_payload["message"],
+            "stage": "config",
+            "chat_ok": None,
+            "chat_model": None,
+            "error": error_payload,
+        }
+
+    # Level 2/3: authentication + model discovery with bounded timeouts.
+    stage = "discovery"
+    adapter = build_adapter(build_config(provider))
+    config = build_config(provider)
+    config = replace(
+        config,
+        timeout_seconds=min(int(config.timeout_seconds or 60), 20),
+        connect_timeout_seconds=min(int(config.connect_timeout_seconds or 15), 10),
+        max_retries=0,
+    )
+    adapter = build_adapter(config)
     try:
         models = await adapter.list_models()
     except ProviderError as exc:
@@ -147,14 +187,44 @@ async def run_connection_test(
         logger.warning("Provider %s test failed: %s", provider.name, exc.__class__.__name__)
         error_payload = {"message": f"Connection failed ({exc.__class__.__name__})."}
 
-    # A /models response alone is not proof of authentication: some gateways
-    # (including NVIDIA) list models even with an invalid key. For any provider
-    # that requires a key, verify a real completion. Try a few small models because
-    # a provider may list models that are not actually available to the account.
-    spec = get_spec(provider.provider_type)
-    requires_key = bool(spec.requires_api_key) if spec else False
-    if (check_chat or requires_key) and not error_payload and models:
-        candidates = [m for m in models if "embed" not in m.model_id.lower()] or models
+    # Level 4 (optional, auth proof): one tiny completion for key providers.
+    # This is kept separate and bounded so it cannot block basic verification.
+    if not error_payload and requires_key and models:
+        stage = "model_test"
+        candidates = [m for m in models if "embed" not in str(m.model_id).lower()] or models
+        candidates = sorted(candidates, key=_chat_test_sort_key)[:3]
+        chat_failures: List[str] = []
+        for chosen in candidates:
+            chat_model = chosen.model_id
+            try:
+                result = await adapter.chat(
+                    chat_model,
+                    [{"role": "user", "content": "Reply with the single word OK."}],
+                    settings=ChatSettings(temperature=0.0, max_tokens=8),
+                )
+                if (result.get("content") or "").strip():
+                    chat_ok = True
+                    error_payload = None
+                    break
+                chat_failures.append(f"{chat_model}: empty completion")
+            except ProviderError as exc:
+                chat_failures.append(f"{chat_model}: {exc.message}")
+                if exc.status_code and 400 <= exc.status_code < 500 and exc.status_code != 429:
+                    chat_ok = False
+                else:
+                    chat_ok = None
+            except Exception as exc:  # noqa: BLE001
+                chat_failures.append(f"{chat_model}: {exc.__class__.__name__}")
+                chat_ok = None
+        else:
+            if error_payload is None:
+                chat_ok = False
+                error_payload = {"message": "No discovered model completed a chat request. " + "; ".join(chat_failures[:3])}
+
+    if check_chat and not error_payload and models and chat_ok is not True:
+        # Explicit full verification requested by the administrator.
+        stage = "model_test"
+        candidates = [m for m in models if "embed" not in str(m.model_id).lower()] or models
         candidates = sorted(candidates, key=_chat_test_sort_key)[:3]
         chat_failures: List[str] = []
         for chosen in candidates:
@@ -172,23 +242,23 @@ async def run_connection_test(
                 chat_failures.append(f"{chat_model}: empty completion")
             except ProviderError as exc:
                 chat_failures.append(f"{chat_model}: {exc.message}")
+                if exc.status_code and 400 <= exc.status_code < 500 and exc.status_code != 429:
+                    error_payload = exc.as_dict()
             except Exception as exc:  # noqa: BLE001
-                chat_failures.append(f"{chat_model}: {exc.__class__.__name__}")
-        else:
+                chat_failures.append(f"{chosen.model_id}: {exc.__class__.__name__}")
+        if chat_ok is not True and error_payload is None:
             chat_ok = False
-            chat_model = None
-            error_payload = {
-                "message": "No discovered model completed a chat request. "
-                + "; ".join(chat_failures[:3])
-            }
+            error_payload = {"message": "No discovered model completed a chat request. " + "; ".join(chat_failures[:3])}
 
     latency_ms = int((time.perf_counter() - started) * 1000)
     ok = error_payload is None
     if ok:
+        stage = "connected"
         message = f"Connected. {len(models)} model{'s' if len(models) != 1 else ''} discovered."
         if chat_ok:
             message += f" Chat verified with {chat_model}."
     else:
+        stage = stage or "discovery"
         message = str(error_payload.get("message") if error_payload else "Connection failed.")
 
     provider.last_tested_at = utcnow()
@@ -203,6 +273,7 @@ async def run_connection_test(
         "latency_ms": latency_ms,
         "models_discovered": len(models),
         "message": message,
+        "stage": stage,
         "chat_ok": chat_ok,
         "chat_model": chat_model,
         "error": error_payload,
@@ -289,6 +360,30 @@ def model_row_to_dict(row: ProviderModel) -> Dict:
     }
 
 
+def _pricing_from_raw(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    pricing = raw.get("pricing") if isinstance(raw, dict) else None
+    if isinstance(pricing, dict):
+        return pricing
+    return None
+
+
+def _is_free_model(model_id: str, raw: Dict[str, Any], capabilities: Dict[str, Any]) -> Optional[bool]:
+    lowered = model_id.lower()
+    if "free" in lowered or lowered.endswith(":free"):
+        return True
+    if isinstance(capabilities, dict) and capabilities.get("free") is True:
+        return True
+    pricing = raw.get("pricing") if isinstance(raw, dict) else None
+    if isinstance(pricing, dict):
+        try:
+            prompt = float(pricing.get("prompt", pricing.get("input", 0)) or 0)
+            completion = float(pricing.get("completion", pricing.get("output", 0)) or 0)
+            return prompt == 0 and completion == 0
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
 async def registry_models(session: AsyncSession) -> List[Dict]:
     result = await session.execute(
         select(ProviderModel, Provider)
@@ -316,6 +411,8 @@ async def registry_models(session: AsyncSession) -> List[Dict]:
                 "verification_status": model.verification_status or "unverified",
                 "last_verified_at": model.last_verified_at,
                 "discovered_at": model.discovered_at,
+                "pricing": _pricing_from_raw(model.raw_metadata or {}),
+                "is_free": _is_free_model(model.model_id, model.raw_metadata or {}, model.capabilities or {}),
             }
         )
     return models

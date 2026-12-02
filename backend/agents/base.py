@@ -16,7 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models import UploadedFile, User
-from services import file_service
+from services import file_service, workspace_service
 
 
 class AgentError(Exception):
@@ -159,7 +159,66 @@ class FileAgent(BaseAgent):
         raise AgentError(f"Unsupported file-agent operation '{operation}'.")
 
 
-_AGENTS = {FileAgent.agent_type: FileAgent()}
+class CodingAgent(BaseAgent):
+    agent_type = "coding"
+    capabilities = [
+        "create_file",
+        "read_file",
+        "list_workspace",
+        "run_command",
+    ]
+    description = "Creates and tests small projects in a per-user isolated workspace."
+
+    async def execute(self, task: str, payload: Dict[str, Any], context: AgentContext) -> Dict[str, Any]:
+        operation = str(payload.get("task_type") or "list_workspace")
+        workspace = workspace_service.user_workspace(str(context.user.id))
+
+        if operation == "create_file":
+            relative = str(payload.get("path") or "")
+            content = str(payload.get("content") or "")
+            if not relative:
+                raise AgentError("create_file needs a 'path'.")
+            target = workspace_service.write_text(workspace, relative, content)
+            return {
+                "task": task,
+                "task_type": operation,
+                "path": str(target.relative_to(workspace)).replace("\\", "/"),
+                "bytes": len(content.encode("utf-8")),
+            }
+
+        if operation == "read_file":
+            relative = str(payload.get("path") or "")
+            if not relative:
+                raise AgentError("read_file needs a 'path'.")
+            content = workspace_service.read_text(workspace, relative)
+            return {"task": task, "task_type": operation, "path": relative, "content": content}
+
+        if operation == "list_workspace":
+            return {
+                "task": task,
+                "task_type": operation,
+                "files": workspace_service.list_files(workspace),
+            }
+
+        if operation == "run_command":
+            command = str(payload.get("command") or "")
+            if not command.strip():
+                raise AgentError("run_command needs a 'command'.")
+            timeout = int(payload.get("timeout") or 120)
+            code, stdout, stderr = workspace_service.run_command(workspace, command, timeout=timeout)
+            return {
+                "task": task,
+                "task_type": operation,
+                "command": command,
+                "exit_code": code,
+                "stdout": stdout,
+                "stderr": stderr,
+            }
+
+        raise AgentError(f"Unsupported coding-agent operation '{operation}'.")
+
+
+_AGENTS = {FileAgent.agent_type: FileAgent(), CodingAgent.agent_type: CodingAgent()}
 
 
 def agent_types() -> list[str]:

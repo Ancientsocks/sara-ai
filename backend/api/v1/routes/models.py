@@ -6,10 +6,37 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.database import get_db
 from core.dependencies import get_current_user
 from models import User
-from schemas import ModelListResponse
-from services import provider_service
+from schemas import ModelListResponse, ModelRouteRequest, ModelRouteResponse
+from services import model_router, provider_service
 
 router = APIRouter(tags=["models"])
+
+
+@router.post("/models/route", response_model=ModelRouteResponse)
+async def route_model(
+    payload: ModelRouteRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ModelRouteResponse:
+    result = await model_router.route(
+        db,
+        model_router.RouteRequest(
+            task_type=payload.task_type,
+            preference=payload.preference,
+            provider=payload.provider,
+            model_id=payload.model_id,
+            require_tools=payload.require_tools,
+            require_vision=payload.require_vision,
+            min_context=payload.min_context,
+        ),
+    )
+    return ModelRouteResponse(
+        selected=result.get("selected"),
+        reason=result.get("reason", ""),
+        fallbacks=result.get("fallbacks", []),
+        task_type=result.get("task_type", payload.task_type),
+        preference=result.get("preference", payload.preference),
+    )
 
 
 @router.get("/models", response_model=ModelListResponse)

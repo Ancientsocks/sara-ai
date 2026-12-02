@@ -31,8 +31,9 @@ async def test_second_user_is_pending_until_approved(client, admin):
     signup = await client.post(
         "/auth/signup", json={"email": "second@example.com", "password": "secondpass123"}
     )
-    assert signup.status_code == 403
-    assert signup.json()["detail"]["status"] == "pending_approval"
+    assert signup.status_code == 202
+    assert signup.json()["user"]["is_approved"] is False
+    assert signup.json()["access_token"]
 
     blocked = await client.post(
         "/auth/login", json={"email": "second@example.com", "password": "secondpass123"}

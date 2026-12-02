@@ -68,7 +68,7 @@ async def admin(client):
 async def member(client, admin):
     email, password = "member@example.com", "memberpass123"
     response = await client.post("/auth/signup", json={"email": email, "password": password})
-    assert response.status_code == 403
+    assert response.status_code == 202
     users = await client.get("/api/admin/users", headers=auth(admin["token"]))
     target = next(user for user in users.json()["users"] if user["email"] == email)
     await client.patch(
