@@ -13,6 +13,8 @@ from typing import List, Optional
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from core.db_url import normalise_database_url
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -61,6 +63,12 @@ class Settings(BaseSettings):
     @classmethod
     def _normalise_environment(cls, value: str) -> str:
         return value.strip().lower() or "development"
+
+    @field_validator("database_url")
+    @classmethod
+    def _normalise_database_url(cls, value: str) -> str:
+        # Accept provider-style URLs (Neon, Render) as-is.
+        return normalise_database_url(value.strip())
 
     @property
     def is_production(self) -> bool:
