@@ -14,6 +14,7 @@ from typing import List, Optional
 from sqlalchemy import (
     Boolean,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -238,6 +239,45 @@ class AuditEvent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 
+class UserPreference(Base):
+    __tablename__ = "user_preferences"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    usage_mode: Mapped[str] = mapped_column(String(32), nullable=False, default="balanced")
+    preferred_providers: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    max_cost_per_task_usd: Mapped[Optional[float]] = mapped_column(Float)
+    max_monthly_cost_usd: Mapped[Optional[float]] = mapped_column(Float)
+    paid_approval_required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    auto_fallback: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    preferred_coding_model: Mapped[Optional[str]] = mapped_column(String(255))
+    preferred_reasoning_model: Mapped[Optional[str]] = mapped_column(String(255))
+    preferred_fast_model: Mapped[Optional[str]] = mapped_column(String(255))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+
+class ModelPerformance(Base):
+    __tablename__ = "model_performance"
+    __table_args__ = (Index("ix_model_performance_user_model", "user_id", "provider", "model_id"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        GUID(), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    provider: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    model_id: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    task_type: Mapped[str] = mapped_column(String(32), nullable=False, default="general")
+    success: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    build_success: Mapped[Optional[bool]] = mapped_column(Boolean)
+    test_success: Mapped[Optional[bool]] = mapped_column(Boolean)
+    latency_ms: Mapped[Optional[int]] = mapped_column(Integer)
+    cost_usd: Mapped[Optional[float]] = mapped_column(Float)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
 __all__ = [
     "User",
     "RefreshToken",
@@ -248,4 +288,6 @@ __all__ = [
     "UploadedFile",
     "AgentRecord",
     "AuditEvent",
+    "UserPreference",
+    "ModelPerformance",
 ]

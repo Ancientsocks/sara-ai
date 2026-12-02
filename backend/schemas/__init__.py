@@ -224,11 +224,13 @@ class ModelRouteRequest(BaseModel):
         "auto", "free_only", "lowest_cost", "fastest", "best_quality",
         "specific_provider", "specific_model",
     ] = "auto"
+    usage_mode: Literal["free_only", "free_first", "balanced", "best_quality", "manual"] = "balanced"
     provider: Optional[str] = None
     model_id: Optional[str] = None
     require_tools: Optional[bool] = None
     require_vision: Optional[bool] = None
     min_context: Optional[int] = None
+    max_cost_per_task_usd: Optional[float] = None
 
 
 class ModelRouteResponse(BaseModel):
@@ -237,6 +239,7 @@ class ModelRouteResponse(BaseModel):
     fallbacks: List[ModelInfoOut] = []
     task_type: str
     preference: str
+    estimated_cost_usd: Optional[float] = None
 
 
 # --- Conversations ------------------------------------------------------------------
@@ -373,3 +376,27 @@ class AdminStatsResponse(BaseModel):
 
 class AdminUsersResponse(BaseModel):
     users: List[UserOut]
+
+
+class UserPreferenceOut(BaseModel):
+    usage_mode: str
+    preferred_providers: List[str] = []
+    max_cost_per_task_usd: Optional[float] = None
+    max_monthly_cost_usd: Optional[float] = None
+    paid_approval_required: bool = True
+    auto_fallback: bool = True
+    preferred_coding_model: Optional[str] = None
+    preferred_reasoning_model: Optional[str] = None
+    preferred_fast_model: Optional[str] = None
+
+
+class UserPreferenceUpdate(BaseModel):
+    usage_mode: Optional[str] = None
+    preferred_providers: Optional[List[str]] = None
+    max_cost_per_task_usd: Optional[float] = None
+    max_monthly_cost_usd: Optional[float] = None
+    paid_approval_required: Optional[bool] = None
+    auto_fallback: Optional[bool] = None
+    preferred_coding_model: Optional[str] = None
+    preferred_reasoning_model: Optional[str] = None
+    preferred_fast_model: Optional[str] = None

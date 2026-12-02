@@ -23,11 +23,13 @@ async def route_model(
         model_router.RouteRequest(
             task_type=payload.task_type,
             preference=payload.preference,
+            usage_mode=payload.usage_mode,
             provider=payload.provider,
             model_id=payload.model_id,
             require_tools=payload.require_tools,
             require_vision=payload.require_vision,
             min_context=payload.min_context,
+            max_cost_per_task_usd=payload.max_cost_per_task_usd,
         ),
     )
     return ModelRouteResponse(
@@ -36,6 +38,7 @@ async def route_model(
         fallbacks=result.get("fallbacks", []),
         task_type=result.get("task_type", payload.task_type),
         preference=result.get("preference", payload.preference),
+        estimated_cost_usd=result.get("estimated_cost_usd"),
     )
 
 

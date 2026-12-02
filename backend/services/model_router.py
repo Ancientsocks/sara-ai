@@ -32,11 +32,13 @@ PREFERENCES = {"auto", "free_only", "lowest_cost", "fastest", "best_quality", "s
 class RouteRequest:
     task_type: str = "general"
     preference: str = "auto"
+    usage_mode: str = "balanced"
     provider: Optional[str] = None
     model_id: Optional[str] = None
     require_tools: Optional[bool] = None
     require_vision: Optional[bool] = None
     min_context: Optional[int] = None
+    max_cost_per_task_usd: Optional[float] = None
 
 
 def _capability(model: Dict[str, Any], name: str) -> Optional[bool]:
@@ -106,11 +108,32 @@ def _score(model: Dict[str, Any], request: RouteRequest, reqs: dict[str, Any]) -
     return score
 
 
+def _estimate_cost_usd(model: dict[str, Any]) -> Optional[float]:
+    pricing = model.get("pricing")
+    if not isinstance(pricing, dict):
+        return None
+    try:
+        # Assume a modest 1k input + 1k output request when only unit prices exist.
+        prompt_price = float(pricing.get("prompt", pricing.get("input", 0)) or 0)
+        completion_price = float(pricing.get("completion", pricing.get("output", 0)) or 0)
+    except (TypeError, ValueError):
+        return None
+    # Prices are commonly quoted per token.
+    return round(prompt_price * 1000 + completion_price * 1000, 6)
+
+
 async def route(session, request: RouteRequest) -> dict[str, Any]:
     if request.preference not in PREFERENCES:
         request.preference = "auto"
     if request.task_type not in TASK_REQUIREMENTS:
         request.task_type = "general"
+    # Map user-facing usage modes onto routing preferences unless an explicit
+    # preference was supplied by the caller.
+    if request.preference == "auto":
+        if request.usage_mode == "free_only":
+            request.preference = "free_only"
+        elif request.usage_mode == "best_quality":
+            request.preference = "best_quality"
     reqs = dict(TASK_REQUIREMENTS[request.task_type])
     if request.require_tools is not None:
         reqs["tools"] = request.require_tools
@@ -148,6 +171,10 @@ async def route(session, request: RouteRequest) -> dict[str, Any]:
             continue
         if request.preference == "free_only" and model.get("is_free") is False:
             continue
+        if request.max_cost_per_task_usd is not None and model.get("is_free") is False:
+            estimated = _estimate_cost_usd(model)
+            if estimated is not None and estimated > request.max_cost_per_task_usd:
+                continue
         filtered.append(model)
 
     if not filtered:
@@ -183,4 +210,5 @@ async def route(session, request: RouteRequest) -> dict[str, Any]:
         "fallbacks": fallbacks,
         "task_type": request.task_type,
         "preference": request.preference,
+        "estimated_cost_usd": _estimate_cost_usd(selected) if selected else None,
     }
