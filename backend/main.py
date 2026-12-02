@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import logging
+import os
 import time
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from api.v1.router import api_router
 from api.v1.routes import auth, files
@@ -97,3 +101,24 @@ async def readyz() -> dict:
 app.include_router(auth.router)
 app.include_router(api_router, prefix="/api")
 app.include_router(files.download_router)
+
+
+class SPAStaticFiles(StaticFiles):
+    """Serve the built frontend; unknown paths fall back to index.html."""
+
+    async def get_response(self, path: str, scope):  # noqa: ANN001
+        try:
+            return await super().get_response(path, scope)
+        except StarletteHTTPException as exc:
+            if exc.status_code == 404:
+                return await super().get_response("index.html", scope)
+            raise
+
+
+# Single-service hosting (for example Render): when FRONTEND_DIST points at the built
+# frontend, this process serves it too. Unset by default, so Docker Compose, which
+# serves the frontend through nginx and Caddy, is unaffected. Mounted last so every
+# API route takes priority.
+_frontend_dist = os.environ.get("FRONTEND_DIST", "").strip()
+if _frontend_dist and Path(_frontend_dist).is_dir():
+    app.mount("/", SPAStaticFiles(directory=_frontend_dist, html=True), name="frontend")
