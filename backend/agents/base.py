@@ -16,7 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models import UploadedFile, User
-from services import file_service, workspace_service
+from services import docker_workspace_service, file_service, workspace_service
 
 
 class AgentError(Exception):
@@ -186,6 +186,17 @@ class CodingAgent(BaseAgent):
                 "bytes": len(content.encode("utf-8")),
             }
 
+        if operation == "create_directory":
+            relative = str(payload.get("path") or "")
+            if not relative:
+                raise AgentError("create_directory needs a 'path'.")
+            target = workspace_service.create_directory(workspace, relative)
+            return {
+                "task": task,
+                "task_type": operation,
+                "path": str(target.relative_to(workspace)).replace("\\", "/"),
+            }
+
         if operation == "read_file":
             relative = str(payload.get("path") or "")
             if not relative:
@@ -206,6 +217,25 @@ class CodingAgent(BaseAgent):
                 raise AgentError("run_command needs a 'command'.")
             timeout = int(payload.get("timeout") or 120)
             code, stdout, stderr = workspace_service.run_command(workspace, command, timeout=timeout)
+            return {
+                "task": task,
+                "task_type": operation,
+                "command": command,
+                "exit_code": code,
+                "stdout": stdout,
+                "stderr": stderr,
+            }
+
+        if operation == "run_container":
+            command = str(payload.get("command") or "")
+            if not command.strip():
+                raise AgentError("run_container needs a 'command'.")
+            image = str(payload.get("image") or "python:3.12-slim")
+            network = bool(payload.get("network", False))
+            timeout = int(payload.get("timeout") or 300)
+            code, stdout, stderr = docker_workspace_service.run_in_container(
+                workspace, command, image=image, timeout=timeout, network=network
+            )
             return {
                 "task": task,
                 "task_type": operation,

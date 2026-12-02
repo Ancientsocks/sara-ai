@@ -52,6 +52,12 @@ def write_text(workspace: Path, relative: str, content: str) -> Path:
     return target
 
 
+def create_directory(workspace: Path, relative: str) -> Path:
+    target = safe_resolve(workspace, relative)
+    target.mkdir(parents=True, exist_ok=True)
+    return target
+
+
 def read_text(workspace: Path, relative: str, max_bytes: int = 100_000) -> str:
     target = safe_resolve(workspace, relative)
     if not target.is_file():

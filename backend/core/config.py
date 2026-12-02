@@ -44,6 +44,7 @@ class Settings(BaseSettings):
     )
 
     first_user_is_admin: bool = True
+    max_cost_per_task_usd: Optional[float] = None
 
     upload_dir: str = "./uploads"
     max_upload_size_mb: int = 25

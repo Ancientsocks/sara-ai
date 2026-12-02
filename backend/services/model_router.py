@@ -39,6 +39,7 @@ class RouteRequest:
     require_vision: Optional[bool] = None
     min_context: Optional[int] = None
     max_cost_per_task_usd: Optional[float] = None
+    paid_approval_required: bool = True
 
 
 def _capability(model: Dict[str, Any], name: str) -> Optional[bool]:
@@ -169,11 +170,11 @@ async def route(session, request: RouteRequest) -> dict[str, Any]:
             continue
         if request.min_context and isinstance(context_length, int) and context_length < request.min_context:
             continue
-        if request.preference == "free_only" and model.get("is_free") is False:
+        if request.preference == "free_only" and model.get("is_free") is not True:
             continue
         if request.max_cost_per_task_usd is not None and model.get("is_free") is False:
             estimated = _estimate_cost_usd(model)
-            if estimated is not None and estimated > request.max_cost_per_task_usd:
+            if estimated is None or estimated > request.max_cost_per_task_usd:
                 continue
         filtered.append(model)
 
@@ -211,4 +212,9 @@ async def route(session, request: RouteRequest) -> dict[str, Any]:
         "task_type": request.task_type,
         "preference": request.preference,
         "estimated_cost_usd": _estimate_cost_usd(selected) if selected else None,
+        "requires_paid_approval": bool(
+            selected
+            and selected.get("is_free") is False
+            and (request.paid_approval_required or request.usage_mode in {"free_first", "balanced"})
+        ),
     }

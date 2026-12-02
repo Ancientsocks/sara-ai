@@ -240,6 +240,7 @@ class ModelRouteResponse(BaseModel):
     task_type: str
     preference: str
     estimated_cost_usd: Optional[float] = None
+    requires_paid_approval: bool = False
 
 
 # --- Conversations ------------------------------------------------------------------
