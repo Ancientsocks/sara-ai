@@ -10,9 +10,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.database import get_db
 from core.dependencies import require_admin
-from models import AgentRecord, Provider, ProviderModel, User
+from models import AgentRecord, Provider, ProviderModel, UploadedFile, User
 from schemas import AdminStatsOut, AdminStatsResponse, AdminUserUpdate, AdminUsersResponse
 from services import audit_service
+from services.file_service import upload_root
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -89,6 +90,50 @@ async def update_user(
         target=str(target.id),
         detail=payload.model_dump(exclude_none=True),
     )
+    await db.commit()
+
+    result = await db.execute(select(User).order_by(User.created_at))
+    return AdminUsersResponse(users=list(result.scalars().all()))
+
+
+@router.delete("/users/{user_id}", response_model=AdminUsersResponse)
+async def delete_user(
+    user_id: uuid.UUID,
+    admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> AdminUsersResponse:
+    target = await db.get(User, user_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="User not found.")
+
+    if target.id == admin.id:
+        raise HTTPException(status_code=400, detail="You cannot delete your own account.")
+
+    admin_count = int(
+        (await db.execute(select(func.count()).select_from(User).where(User.is_admin.is_(True)))).scalar_one()
+    )
+    if target.is_admin and admin_count <= 1:
+        raise HTTPException(
+            status_code=400, detail="You cannot delete the last administrator."
+        )
+
+    file_rows = (
+        await db.execute(select(UploadedFile).where(UploadedFile.owner_id == target.id))
+    ).scalars().all()
+    for row in file_rows:
+        try:
+            (upload_root() / row.stored_name).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    await audit_service.record(
+        db,
+        action="admin.user_delete",
+        actor_id=admin.id,
+        target=str(target.id),
+        detail={"email": target.email},
+    )
+    await db.delete(target)
     await db.commit()
 
     result = await db.execute(select(User).order_by(User.created_at))

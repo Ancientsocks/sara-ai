@@ -1,16 +1,26 @@
-"""Provider management API."""
+"""Personal provider connections.
+
+Every connection belongs to one user. A user can only list, test, edit, delete,
+discover models for, or use their own connections. Provider names are scoped to
+the owner, so two users can both have a connection called "openai" without
+seeing each other's key, models or status.
+"""
 
 from __future__ import annotations
 
+import ipaddress
+import socket
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
+from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.config import settings
 from core.database import get_db
-from core.dependencies import get_current_user, require_admin
+from core.dependencies import get_current_user
 from core.security import encrypt_secret
 from models import Provider, ProviderModel, User
 from providers.base import ProviderError
@@ -58,11 +68,63 @@ def _clean_extra(extra: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         }
     if extra.get("category") in {"local", "external"}:
         cleaned["category"] = extra["category"]
+    if isinstance(extra.get("live_model"), str) and extra["live_model"].strip():
+        cleaned["live_model"] = extra["live_model"].strip()[:255]
+    if isinstance(extra.get("live_voice"), str) and extra["live_voice"].strip():
+        cleaned["live_voice"] = extra["live_voice"].strip()[:64]
     return cleaned
 
 
-async def _require_provider(db: AsyncSession, name: str) -> Provider:
-    provider = await provider_service.get_provider_by_name(db, name)
+def _is_local_endpoint(url: Optional[str]) -> bool:
+    if not url:
+        return False
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if not host:
+        return False
+    if host in {"localhost", "host.docker.internal", "ollama"} or host.endswith(".local"):
+        return True
+    try:
+        address = ipaddress.ip_address(host)
+        return address.is_private or address.is_loopback or address.is_link_local
+    except ValueError:
+        pass
+    if host.startswith(("192.168.", "10.", "127.")):
+        return True
+    # Resolve hostnames that point at private space.
+    try:
+        for info in socket.getaddrinfo(host, None):
+            address = ipaddress.ip_address(info[4][0])
+            if address.is_private or address.is_loopback or address.is_link_local:
+                return True
+    except (socket.gaierror, ValueError, OSError):
+        return False
+    return False
+
+
+def _guard_local_endpoint(base_url: Optional[str], provider_type: str) -> None:
+    """Refuse server-side calls to private networks on a public deployment.
+
+    This keeps a public user from probing or using the server host's own local
+    Ollama instance or other internal services. Operators who run a trusted
+    local endpoint can opt in with ALLOW_LOCAL_PROVIDERS=true.
+    """
+
+    if settings.local_providers_allowed:
+        return
+    if provider_type == "ollama" or _is_local_endpoint(base_url):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "error": "local_provider_not_allowed",
+                "message": "This server does not allow local or private-network provider URLs. "
+                "Connect a hosted provider with your own API key instead.",
+            },
+        )
+
+
+async def _require_provider(db: AsyncSession, name: str, user: User) -> Provider:
+    provider = await provider_service.get_provider_by_name(db, name, owner_id=user.id)
     if provider is None:
         raise HTTPException(status_code=404, detail="Connection not found.")
     return provider
@@ -78,9 +140,13 @@ async def list_providers(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    result = await db.execute(select(Provider).order_by(Provider.created_at))
+    result = await db.execute(
+        select(Provider)
+        .where(Provider.owner_id == user.id)
+        .order_by(Provider.created_at)
+    )
     providers = list(result.scalars().all())
-    counts = await provider_service.model_counts(db)
+    counts = await provider_service.model_counts(db, owner_id=user.id)
     return {
         "providers": [
             provider_service.provider_to_dict(provider, counts.get(provider.id, 0))
@@ -92,28 +158,31 @@ async def list_providers(
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_provider(
     payload: ProviderCreate,
-    user: User = Depends(require_admin),
+    user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     if payload.provider_type not in PROVIDER_SPECS:
         raise HTTPException(status_code=400, detail="Unknown provider type.")
-    existing = await provider_service.get_provider_by_name(db, payload.name)
+    existing = await provider_service.get_provider_by_name(
+        db, payload.name, owner_id=user.id
+    )
     if existing is not None:
-        raise HTTPException(status_code=409, detail="A connection with this name already exists.")
+        raise HTTPException(
+            status_code=409, detail="You already have a connection with this name."
+        )
 
     spec = PROVIDER_SPECS[payload.provider_type]
     base_url = payload.base_url or spec.default_base_url
     if payload.provider_type == "custom" and not base_url:
         raise HTTPException(status_code=400, detail="A custom connection requires a base URL.")
-    if spec.requires_api_key and not payload.api_key:
-        # Allowed: the connection is saved and clearly marked as awaiting credentials.
-        pass
+    _guard_local_endpoint(base_url, payload.provider_type)
 
     extra = _clean_extra(payload.extra_config)
     if payload.category:
         extra["category"] = payload.category
 
     provider = Provider(
+        owner_id=user.id,
         name=payload.name,
         provider_type=payload.provider_type,
         display_name=payload.display_name or spec.display_name,
@@ -125,7 +194,7 @@ async def create_provider(
         extra_config=extra,
     )
     if payload.is_default:
-        await provider_service.clear_default(db)
+        await provider_service.clear_default(db, owner_id=user.id)
     db.add(provider)
     await audit_service.record(
         db,
@@ -143,10 +212,10 @@ async def create_provider(
 async def update_provider(
     name: str,
     payload: ProviderUpdate,
-    user: User = Depends(require_admin),
+    user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    provider = await _require_provider(db, name)
+    provider = await _require_provider(db, name, user)
     if payload.provider_type is not None:
         if payload.provider_type not in PROVIDER_SPECS:
             raise HTTPException(status_code=400, detail="Unknown provider type.")
@@ -170,8 +239,12 @@ async def update_provider(
         merged = dict(provider.extra_config or {})
         merged["category"] = payload.category
         provider.extra_config = merged
+    _guard_local_endpoint(
+        provider.base_url or (PROVIDER_SPECS.get(provider.provider_type).default_base_url if PROVIDER_SPECS.get(provider.provider_type) else None),
+        provider.provider_type,
+    )
     if payload.is_default is True:
-        await provider_service.clear_default(db, except_id=provider.id)
+        await provider_service.clear_default(db, except_id=provider.id, owner_id=user.id)
         provider.is_default = True
 
     await audit_service.record(
@@ -179,24 +252,22 @@ async def update_provider(
     )
     await db.commit()
     await db.refresh(provider)
-    counts = await provider_service.model_counts(db)
+    counts = await provider_service.model_counts(db, owner_id=user.id)
     return {"provider": provider_service.provider_to_dict(provider, counts.get(provider.id, 0))}
 
 
 @router.delete("/{name}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_provider(
     name: str,
-    user: User = Depends(require_admin),
+    user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    provider = await _require_provider(db, name)
+    provider = await _require_provider(db, name, user)
     await audit_service.record(
         db, action="provider.delete", actor_id=user.id, target=provider.name
     )
     await db.delete(provider)
     await db.commit()
-    from fastapi import Response
-
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -204,10 +275,10 @@ async def delete_provider(
 async def test_provider(
     name: str,
     check_chat: bool = False,
-    user: User = Depends(require_admin),
+    user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    provider = await _require_provider(db, name)
+    provider = await _require_provider(db, name, user)
     result = await provider_service.run_connection_test(provider, check_chat=check_chat)
     await db.commit()
     return {"result": result}
@@ -219,7 +290,7 @@ async def provider_models(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    provider = await _require_provider(db, name)
+    provider = await _require_provider(db, name, user)
     result = await db.execute(
         select(ProviderModel)
         .where(ProviderModel.provider_id == provider.id)
@@ -233,10 +304,10 @@ async def provider_models(
 @router.post("/{name}/discover")
 async def discover_models(
     name: str,
-    user: User = Depends(require_admin),
+    user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    provider = await _require_provider(db, name)
+    provider = await _require_provider(db, name, user)
     try:
         count, rows = await provider_service.discover_models(db, provider)
     except ProviderError as exc:
@@ -263,12 +334,12 @@ async def discover_models(
 async def verify_models(
     name: str,
     payload: Optional[ProviderVerifyRequest] = None,
-    user: User = Depends(require_admin),
+    user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Prove each model with a real completion; never trust the model list alone."""
 
-    provider = await _require_provider(db, name)
+    provider = await _require_provider(db, name, user)
     requested = payload.model_ids if payload else None
     rows = await provider_service.verify_models(db, provider, requested)
     await audit_service.record(
@@ -297,10 +368,10 @@ async def update_model(
     name: str,
     model_ref: str,
     payload: ProviderModelUpdate,
-    user: User = Depends(require_admin),
+    user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    provider = await _require_provider(db, name)
+    provider = await _require_provider(db, name, user)
     row: Optional[ProviderModel] = None
     try:
         row = await db.get(ProviderModel, uuid.UUID(model_ref))

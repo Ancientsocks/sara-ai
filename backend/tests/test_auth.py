@@ -27,34 +27,47 @@ async def test_duplicate_email_rejected(client, admin):
     assert response.status_code == 409
 
 
-async def test_second_user_is_pending_until_approved(client, admin):
+async def test_public_registration_is_active_immediately(client, admin):
     signup = await client.post(
         "/auth/signup", json={"email": "second@example.com", "password": "secondpass123"}
     )
-    assert signup.status_code == 202
-    assert signup.json()["user"]["is_approved"] is False
-    assert signup.json()["access_token"]
+    assert signup.status_code == 201, signup.text
+    body = signup.json()
+    assert body["user"]["is_approved"] is True
+    assert body["user"]["is_admin"] is False
+    assert body["access_token"]
 
-    blocked = await client.post(
-        "/auth/login", json={"email": "second@example.com", "password": "secondpass123"}
-    )
-    assert blocked.status_code == 403
-    assert blocked.json()["detail"]["status"] == "pending_approval"
-
-    users = await client.get("/api/admin/users", headers=auth(admin["token"]))
-    target = next(user for user in users.json()["users"] if user["email"] == "second@example.com")
-    approved = await client.patch(
-        f"/api/admin/users/{target['id']}",
-        headers=auth(admin["token"]),
-        json={"is_approved": True},
-    )
-    assert approved.status_code == 200
+    me = await client.get("/auth/me", headers=auth(body["access_token"]))
+    assert me.status_code == 200
+    assert me.json()["user"]["email"] == "second@example.com"
 
     login = await client.post(
         "/auth/login", json={"email": "second@example.com", "password": "secondpass123"}
     )
     assert login.status_code == 200
-    assert login.json()["user"]["is_approved"] is True
+
+
+async def test_legacy_unapproved_flag_does_not_block_login(client, admin, member):
+    """Removing admin approval must not lock out older accounts."""
+
+    from sqlalchemy import select
+
+    from core.database import SessionLocal
+    from models import User
+
+    async with SessionLocal() as session:
+        row = (
+            await session.execute(select(User).where(User.email_lower == "member@example.com"))
+        ).scalar_one()
+        row.is_approved = False
+        await session.commit()
+
+    login = await client.post(
+        "/auth/login", json={"email": "member@example.com", "password": "memberpass123"}
+    )
+    assert login.status_code == 200, login.text
+    me = await client.get("/auth/me", headers=auth(login.json()["access_token"]))
+    assert me.status_code == 200, me.text
 
 
 async def test_wrong_password_rejected(client, admin):

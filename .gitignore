@@ -32,8 +32,3 @@ Thumbs.db
 *.log
 
 .runtime/
-
-# Sample workspace generated artifacts
-backend/workspaces/*/node_modules/
-backend/workspaces/*/dist/
-backend/workspaces/*/__pycache__/

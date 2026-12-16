@@ -12,7 +12,7 @@ from sqlalchemy.orm import selectinload
 
 from core.database import get_db
 from core.dependencies import get_current_user
-from models import Conversation, Message, User
+from models import Conversation, Message, Project, User
 from schemas import (
     ConversationCreate,
     ConversationEnvelope,
@@ -53,6 +53,7 @@ def _summary(conversation: Conversation) -> dict:
         "title": conversation.title,
         "model": conversation.model,
         "provider": conversation.provider,
+        "project_id": conversation.project_id,
         "message_count": len(messages),
         "preview": preview,
         "created_at": conversation.created_at,
@@ -81,14 +82,22 @@ async def _load(session: AsyncSession, conversation_id: uuid.UUID, user: User) -
 @router.get("", response_model=ConversationListResponse)
 async def list_conversations(
     q: Optional[str] = None,
+    project_id: Optional[str] = None,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ConversationListResponse:
+    query = select(Conversation).where(Conversation.user_id == user.id)
+    if project_id is not None:
+        if project_id in {"", "none", "null"}:
+            query = query.where(Conversation.project_id.is_(None))
+        else:
+            try:
+                identifier = uuid.UUID(project_id)
+            except (ValueError, TypeError):
+                raise HTTPException(status_code=400, detail="Invalid project_id.") from None
+            query = query.where(Conversation.project_id == identifier)
     result = await db.execute(
-        select(Conversation)
-        .where(Conversation.user_id == user.id)
-        .options(selectinload(Conversation.messages))
-        .order_by(Conversation.updated_at.desc())
+        query.options(selectinload(Conversation.messages)).order_by(Conversation.updated_at.desc())
     )
     conversations = list(result.scalars().all())
     rows = [_summary(conversation) for conversation in conversations]
@@ -110,11 +119,18 @@ async def create_conversation(
     db: AsyncSession = Depends(get_db),
 ) -> ConversationEnvelope:
     title = " ".join((payload.title or "New chat").split())[:255] or "New chat"
+    project_id: Optional[uuid.UUID] = None
+    if payload.project_id is not None:
+        project = await db.get(Project, payload.project_id)
+        if project is None or project.owner_id != user.id:
+            raise HTTPException(status_code=404, detail="Project not found.")
+        project_id = project.id
     conversation = Conversation(
         user_id=user.id,
         title=title,
         provider=payload.provider,
         model=payload.model,
+        project_id=project_id,
         meta={},
     )
     db.add(conversation)
@@ -125,6 +141,7 @@ async def create_conversation(
             "title": conversation.title,
             "model": conversation.model,
             "provider": conversation.provider,
+            "project_id": conversation.project_id,
             "message_count": 0,
             "preview": None,
             "created_at": conversation.created_at,
@@ -158,6 +175,18 @@ async def update_conversation(
         conversation.provider = payload.provider or None
     if payload.model is not None:
         conversation.model = payload.model or None
+    if payload.project_id is not None:
+        if payload.project_id == "":
+            conversation.project_id = None
+        else:
+            try:
+                identifier = uuid.UUID(payload.project_id)
+            except (ValueError, TypeError):
+                raise HTTPException(status_code=400, detail="Invalid project_id.") from None
+            project = await db.get(Project, identifier)
+            if project is None or project.owner_id != user.id:
+                raise HTTPException(status_code=404, detail="Project not found.")
+            conversation.project_id = project.id
     await db.commit()
     return ConversationEnvelope(conversation=_detail(conversation))
 

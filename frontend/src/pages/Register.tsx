@@ -1,10 +1,11 @@
 import { UserPlus } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
 import { AuthLayout } from "../components/AuthLayout";
-import { Alert, Button, Field, Input } from "../components/ui";
-import { ApiError } from "../lib/api";
+import { AuthDivider, GoogleSignInButton } from "../components/GoogleButton";
+import { Alert, Button, Field, Input, PasswordInput } from "../components/ui";
+import { api } from "../lib/api";
 import { useAuth } from "../stores/auth";
 
 export default function Register() {
@@ -15,6 +16,23 @@ export default function Register() {
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Google sign-up is kept in the code but hidden while the server's temporary
+  // switch is off.
+  const [googleReady, setGoogleReady] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    api<{ google?: boolean }>("/auth/providers")
+      .then((data) => {
+        if (alive) setGoogleReady(Boolean(data.google));
+      })
+      .catch(() => {
+        if (alive) setGoogleReady(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -34,14 +52,6 @@ export default function Register() {
       await register(email.trim(), password);
       navigate("/chat", { replace: true });
     } catch (err) {
-      const detail =
-        err instanceof ApiError
-          ? (err.detail as { status?: string; message?: string } | undefined)
-          : undefined;
-      if (detail?.status === "pending_approval") {
-        navigate("/pending", { replace: true, state: { email: email.trim() } });
-        return;
-      }
       setError(err instanceof Error ? err.message : "Registration failed.");
     } finally {
       setBusy(false);
@@ -51,7 +61,7 @@ export default function Register() {
   return (
     <AuthLayout
       title="Create your account"
-      subtitle="The first account becomes the workspace administrator."
+      subtitle="Anyone can join. Every account gets its own private workspace."
       footer={
         <span>
           Already have an account?{" "}
@@ -61,6 +71,12 @@ export default function Register() {
         </span>
       }
     >
+      {googleReady ? (
+        <>
+          <GoogleSignInButton label="Sign up with Google" />
+          <AuthDivider />
+        </>
+      ) : null}
       <form onSubmit={submit} className="space-y-4">
         {error ? <Alert tone="error">{error}</Alert> : null}
 
@@ -77,9 +93,8 @@ export default function Register() {
         </Field>
 
         <Field label="Password" htmlFor="password" hint="Minimum 8 characters.">
-          <Input
+          <PasswordInput
             id="password"
-            type="password"
             autoComplete="new-password"
             required
             minLength={8}
@@ -90,9 +105,8 @@ export default function Register() {
         </Field>
 
         <Field label="Confirm password" htmlFor="confirm">
-          <Input
+          <PasswordInput
             id="confirm"
-            type="password"
             autoComplete="new-password"
             required
             value={confirm}
@@ -106,8 +120,8 @@ export default function Register() {
         </Button>
 
         <p className="text-center text-xs text-muted/80">
-          New accounts require administrator approval. You will be notified once the
-          workspace owner enables access.
+          Your account is ready immediately. You bring your own AI provider keys, and your
+          chats, files and connections stay private to you.
         </p>
       </form>
     </AuthLayout>

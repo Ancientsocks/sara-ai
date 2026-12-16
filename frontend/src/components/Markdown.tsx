@@ -4,6 +4,8 @@ import ReactMarkdown from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
 
+import { downloadFile } from "../lib/api";
+
 function CodeBlock({ children }: { children: ReactNode }) {
   const ref = useRef<HTMLPreElement>(null);
   const [copied, setCopied] = useState(false);
@@ -43,11 +45,30 @@ export function Markdown({ content }: { content: string }) {
         rehypePlugins={[[rehypeHighlight, { detect: true, ignoreMissing: true }]]}
         components={{
           pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
-          a: ({ children, href, title }) => (
-            <a href={href} title={title} target="_blank" rel="noreferrer noopener">
-              {children}
-            </a>
-          ),
+          a: ({ children, href, title }) => {
+            // Private uploads need the bearer token, so fetch them with the
+            // authenticated client and save the blob instead of navigating.
+            if (href && href.startsWith("/uploads/")) {
+              const name = decodeURIComponent(href.split("/").pop() || "download");
+              return (
+                <a
+                  href={href}
+                  title={title}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    void downloadFile(href, name).catch(() => undefined);
+                  }}
+                >
+                  {children}
+                </a>
+              );
+            }
+            return (
+              <a href={href} title={title} target="_blank" rel="noreferrer noopener">
+                {children}
+              </a>
+            );
+          },
         }}
       >
         {content}

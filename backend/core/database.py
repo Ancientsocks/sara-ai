@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from typing import AsyncGenerator
 
-from sqlalchemy import CHAR
+from sqlalchemy import CHAR, event
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
@@ -55,6 +55,15 @@ engine = create_async_engine(
 )
 
 SessionLocal = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+
+# SQLite does not enforce foreign keys unless asked. Enable them so cascading
+# deletes (for example, deleting a user) clean up related rows.
+if settings.database_url.startswith("sqlite"):
+    @event.listens_for(engine.sync_engine, "connect")
+    def _enable_sqlite_foreign_keys(dbapi_connection, connection_record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
 
 
 async def get_db() -> AsyncGenerator[AsyncSession, None]:

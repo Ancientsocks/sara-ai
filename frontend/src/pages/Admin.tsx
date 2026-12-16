@@ -1,13 +1,13 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Bot,
-  CheckCircle2,
   Cpu,
   Search,
   ShieldCheck,
   ShieldOff,
   UserCheck,
   UserX,
+  Trash2,
   Users,
 } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -76,9 +76,28 @@ export default function Admin() {
     }
   };
 
+  const deleteUser = async (user: User) => {
+    if (!window.confirm(`Delete ${user.email} and all of their data? This cannot be undone.`)) {
+      return;
+    }
+    setBusyId(user.id);
+    setNotice(null);
+    try {
+      await api(`/api/admin/users/${user.id}`, { method: "DELETE" });
+      setNotice({ tone: "success", text: `${user.email} deleted.` });
+      refresh();
+    } catch (error) {
+      setNotice({
+        tone: "error",
+        text: error instanceof Error ? error.message : "Delete failed.",
+      });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const cards = [
     { label: "Members", value: stats?.users, icon: Users, tone: "text-sky-400" },
-    { label: "Pending approval", value: stats?.pending_users, icon: UserCheck, tone: "text-amber-400" },
     { label: "Disabled", value: stats?.disabled_users, icon: UserX, tone: "text-rose-400" },
     { label: "Admins", value: stats?.admins, icon: ShieldCheck, tone: "text-violet-400" },
     { label: "Providers", value: stats?.providers, icon: Cpu, tone: "text-cyan-400" },
@@ -91,7 +110,7 @@ export default function Admin() {
       <div className="mx-auto max-w-6xl space-y-6">
         <SectionHeader
           title="Administration"
-          description="Approve members, control access and review what is connected. Admin APIs return 403 for non-administrators."
+          description="Control access and review what is connected. Admin APIs return 403 for non-administrators."
           actions={
             <Button variant="outline" onClick={refresh}>
               Refresh
@@ -129,7 +148,7 @@ export default function Admin() {
             <div>
               <h2 className="text-sm font-semibold text-ink">Users</h2>
               <p className="text-xs text-muted">
-                Approve registrations, disable access, or change administrator roles.
+                Disable access or change administrator roles. New accounts are active at once.
               </p>
             </div>
             <div className="relative w-full sm:w-64">
@@ -180,12 +199,11 @@ export default function Admin() {
                         </td>
                         <td className="table-cell">
                           <div className="flex flex-wrap gap-1.5">
-                            {user.is_approved === false ? (
-                              <Badge tone="amber">pending</Badge>
+                            {user.is_disabled ? (
+                              <Badge tone="red">disabled</Badge>
                             ) : (
-                              <Badge tone="green">approved</Badge>
+                              <Badge tone="green">active</Badge>
                             )}
-                            {user.is_disabled ? <Badge tone="red">disabled</Badge> : null}
                           </div>
                         </td>
                         <td className="table-cell">
@@ -198,19 +216,6 @@ export default function Admin() {
                         </td>
                         <td className="table-cell">
                           <div className="flex flex-wrap justify-end gap-1.5">
-                            {user.is_approved === false ? (
-                              <Button
-                                size="sm"
-                                loading={busy}
-                                onClick={() =>
-                                  void updateUser(user, { is_approved: true }, `${user.email} approved.`)
-                                }
-                                icon={<CheckCircle2 className="h-3.5 w-3.5" />}
-                              >
-                                Approve
-                              </Button>
-                            ) : null}
-
                             <Button
                               size="sm"
                               variant="ghost"
@@ -257,6 +262,17 @@ export default function Admin() {
                               }
                             >
                               {user.is_admin ? "Revoke admin" : "Make admin"}
+                            </Button>
+
+                            <Button
+                              size="sm"
+                              variant="danger"
+                              disabled={isSelf || busy}
+                              title={isSelf ? "You cannot delete your own account" : undefined}
+                              onClick={() => void deleteUser(user)}
+                              icon={<Trash2 className="h-3.5 w-3.5" />}
+                            >
+                              Delete
                             </Button>
                           </div>
                         </td>

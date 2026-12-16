@@ -22,11 +22,9 @@ CREDENTIALS_ERROR = HTTPException(
 )
 
 
-async def _get_current_user(
+async def get_current_user(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
     db: AsyncSession = Depends(get_db),
-    *,
-    allow_pending: bool = False,
 ) -> User:
     if credentials is None or not credentials.credentials:
         raise CREDENTIALS_ERROR
@@ -45,29 +43,7 @@ async def _get_current_user(
             status_code=status.HTTP_403_FORBIDDEN,
             detail={"status": "disabled", "message": "This account has been disabled."},
         )
-    if not user.is_approved and not allow_pending:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={
-                "status": "pending_approval",
-                "message": "An administrator must approve your account before you can use SARA.",
-            },
-        )
     return user
-
-
-async def get_current_user(
-    credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
-    db: AsyncSession = Depends(get_db),
-) -> User:
-    return await _get_current_user(credentials, db, allow_pending=False)
-
-
-async def get_current_user_pending_allowed(
-    credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
-    db: AsyncSession = Depends(get_db),
-) -> User:
-    return await _get_current_user(credentials, db, allow_pending=True)
 
 
 async def require_admin(user: User = Depends(get_current_user)) -> User:

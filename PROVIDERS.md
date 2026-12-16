@@ -64,6 +64,46 @@ if models already exist locally.
 - Keys are never written to logs, never returned in errors, and never included in backups
   unencrypted.
 
+## Live voice provider
+
+Live voice is separate from the text providers above. The browser streams 16 kHz PCM to
+the backend, the backend relays it to a real-time provider, and 24 kHz PCM comes back.
+`services/live_voice.py` defines the `LiveProvider` interface; `GeminiLiveProvider` is the
+only implementation today. A second provider can be added without changing the route or
+the browser protocol.
+
+### Gemini Live (primary)
+
+| Item | Value (December 2026) |
+|---|---|
+| Transport | Raw WebSocket, `BidiGenerateContent` (v1beta) |
+| Input | 16-bit PCM, 16 kHz, mono |
+| Output | 16-bit PCM, 24 kHz, mono |
+| Models | `gemini-3.8-live` (GA, default), `gemini-3.8-live-extended-thinking` (GA, fallback) |
+| Retiring | `gemini-live-2.5-flash-native-audio` retires 13 December 2026 |
+| Voice | Prebuilt female voices: `Aoede` (default), `Kore`, `Leda`, `Zephyr` |
+| Turn taking | Provider voice activity detection; `START_OF_ACTIVITY_INTERRUPTS` cancels SARA's answer |
+| Free tier | Input and output "Free of charge" |
+| Rate limits | Not published per model; view RPM, TPM and RPD in AI Studio for your project |
+| Daily reset | Midnight Pacific time |
+| Data use | Free tier: "used to improve our products". Paid tier: not used |
+| Region | Not available in every country; check the Gemini API available-regions page |
+
+SARA never switches to a paid API on its own. A 429 or an exhausted quota becomes a
+visible message, and the session stops.
+
+### Fallbacks that were evaluated
+
+- **Browser Web Speech API** (already in SARA, the **Voice** button): free, no key, no
+  server cost. It is sequential speech recognition and speech synthesis, not native
+  speech-to-speech, so it has more latency and no true barge-in. It stays as the zero-key
+  fallback.
+- **Groq Whisper (STT) + free LLM + Gemini Flash TTS**: a valid sequential fallback, but it
+  adds three network hops and a second key. It is not enabled because Gemini Live already
+  covers the free path and the browser mode covers the no-key path.
+- **Piper (local TTS)**: fully offline and free, but it needs a local install and a voice
+  model, and it still needs a separate STT step. Not enabled for the same reason.
+
 ## Current verification status
 
 | Provider | Status |
@@ -74,6 +114,7 @@ if models already exist locally.
 | OpenRouter, Groq, Together, Cerebras, DeepSeek, Mistral | Implemented via OpenAI-compatible adapter; **awaiting credentials** |
 | Anthropic | Implemented (Messages API + SSE); **awaiting API key** |
 | Google Gemini | Implemented (`streamGenerateContent`); **awaiting API key** |
+| Gemini Live (voice) | Relay, tickets, persistence and error paths tested; **awaiting a Google API key** for real audio, interruption and reconnect tests |
 | Custom OpenAI-compatible | Implemented; tested only against the local compatible endpoint used by Ollama |
 
 No external provider has been claimed as working without a real key and a real request.

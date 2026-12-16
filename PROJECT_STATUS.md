@@ -62,7 +62,7 @@ untouched.
 
 ## 3. Backend functionality
 
-- Auth: signup with first-user admin bootstrap, pending approval, login, rotating refresh
+- Auth: signup with first-user admin bootstrap, open registration (no approval), login, rotating refresh
   cookies, logout (revokes sessions), `/auth/me`, password change, disabled-account rejection,
   Origin check, production rate limits.
 - Conversations: create, list (with search parameter), detail, rename/model change, delete,

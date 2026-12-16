@@ -3,6 +3,10 @@
 export interface User {
   id: string;
   email: string;
+  name?: string | null;
+  picture_url?: string | null;
+  auth_provider?: string;
+  has_password?: boolean;
   is_admin: boolean;
   is_active?: boolean;
   is_disabled?: boolean;
@@ -45,11 +49,25 @@ export interface ModelInfo {
   verification_status?: ModelVerificationStatus;
   last_verified_at?: string | null;
   discovered_at: string | null;
+  is_recommended?: boolean;
 }
 
 export interface ModelListResponse {
   model_count: number;
   models: ModelInfo[];
+}
+
+export interface LiveVoiceModel {
+  id: string;
+  label: string;
+  recommended?: boolean;
+}
+
+export interface LiveVoiceOptions {
+  models: LiveVoiceModel[];
+  selected_model: string;
+  voices: string[];
+  selected_voice: string;
 }
 
 export interface ProviderCatalogItem {
@@ -110,7 +128,6 @@ export interface ConnectionTestResult {
   latency_ms: number;
   models_discovered: number;
   message: string;
-  stage?: string | null;
   chat_ok: boolean | null;
   chat_model: string | null;
   error: Record<string, unknown> | null;
@@ -152,6 +169,7 @@ export interface ChatResult {
 
 export interface Agent {
   agent_id: string;
+  project_id?: string | null;
   name: string;
   description: string;
   system_prompt: string;
@@ -161,6 +179,18 @@ export interface Agent {
   context: Record<string, unknown>;
 }
 
+export interface Project {
+  id: string;
+  name: string;
+  description: string;
+  instructions: string;
+  conversation_count: number;
+  file_count: number;
+  agent_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface FileInfo {
   file_id: string;
   filename: string;
@@ -168,6 +198,11 @@ export interface FileInfo {
   file_size: number;
   url: string;
   uploaded_at: string;
+  has_text?: boolean;
+  text_chars?: number;
+  extraction_message?: string | null;
+  extraction_method?: string | null;
+  page_count?: number | null;
 }
 
 export interface AdminStats {

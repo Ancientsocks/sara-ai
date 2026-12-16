@@ -20,7 +20,7 @@ import {
   Spinner,
   cn,
 } from "../components/ui";
-import { api } from "../lib/api";
+import { api, downloadFile } from "../lib/api";
 import { formatBytes, formatDate } from "../lib/format";
 import type { FileInfo } from "../lib/types";
 import { uploadFile } from "../lib/upload";
@@ -254,15 +254,22 @@ export default function Files() {
                         {file.content_type} · {formatBytes(file.file_size)} · {formatDate(file.uploaded_at)}
                       </p>
                     </div>
-                    <a
-                      href={file.url}
-                      download={file.filename}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void downloadFile(file.url, file.filename).catch((error) =>
+                          setNotice({
+                            tone: "error",
+                            text: error instanceof Error ? error.message : "Download failed.",
+                          }),
+                        );
+                      }}
                       className="rounded-lg p-2 text-muted transition hover:bg-elevated hover:text-ink"
                       title="Download file"
                       aria-label={`Download ${file.filename}`}
                     >
                       <Download className="h-4 w-4" />
-                    </a>
+                    </button>
                     <button
                       type="button"
                       onClick={() => setDeleteTarget(file)}
@@ -280,8 +287,8 @@ export default function Files() {
         </div>
 
         <p className="text-xs text-muted/70">
-          Uploads are private to your account (administrators can see all files). Download
-          links use short-lived signed URLs issued by the backend.
+          Uploads are private to your account. Each download checks your sign-in and file
+ownership on the server, together with a short-lived signed link.
         </p>
       </div>
 

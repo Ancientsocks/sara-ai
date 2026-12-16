@@ -136,6 +136,24 @@ export async function authedFetch(
   return response;
 }
 
+/**
+ * Download a private file with the bearer token and save it in the browser.
+ * Uploaded files require authentication, so a plain <a href> cannot be used.
+ */
+export async function downloadFile(url: string, filename?: string): Promise<void> {
+  const response = await authedFetch(url);
+  if (!response.ok) throw await readError(response);
+  const blob = await response.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download = filename || "download";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 10_000);
+}
+
 export interface RequestOptions {
   method?: "GET" | "POST" | "PATCH" | "DELETE" | "PUT";
   body?: unknown;

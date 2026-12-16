@@ -1,13 +1,14 @@
 import { ArrowRight } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 
 import { AuthLayout } from "../components/AuthLayout";
-import { Alert, Button, Field, Input } from "../components/ui";
-import { ApiError } from "../lib/api";
+import { AuthDivider, GoogleSignInButton } from "../components/GoogleButton";
+import { Alert, Button, Field, Input, PasswordInput } from "../components/ui";
+import { ApiError, api } from "../lib/api";
 import { useAuth } from "../stores/auth";
 
-interface PendingDetail {
+interface DisabledDetail {
   status?: string;
   message?: string;
 }
@@ -19,23 +20,35 @@ export default function Login() {
   const [email, setEmail] = useState((location.state as { email?: string })?.email ?? "");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [pending, setPending] = useState(false);
   const [busy, setBusy] = useState(false);
+  // Google sign-in is kept in the code but hidden while the server's temporary
+  // switch is off. The server decides; this page only follows its answer.
+  const [googleReady, setGoogleReady] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    api<{ google?: boolean }>("/auth/providers")
+      .then((data) => {
+        if (alive) setGoogleReady(Boolean(data.google));
+      })
+      .catch(() => {
+        if (alive) setGoogleReady(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setError(null);
-    setPending(false);
     setBusy(true);
     try {
       await login(email.trim(), password);
       navigate("/chat", { replace: true });
     } catch (err) {
-      const detail = err instanceof ApiError ? (err.detail as PendingDetail | undefined) : undefined;
-      if (detail?.status === "pending_approval") {
-        setPending(true);
-        navigate("/pending", { replace: true, state: { email: email.trim() } });
-      } else if (detail?.status === "disabled") {
+      const detail = err instanceof ApiError ? (err.detail as DisabledDetail | undefined) : undefined;
+      if (detail?.status === "disabled") {
         setError(detail.message ?? "This account has been disabled.");
       } else {
         setError(err instanceof Error ? err.message : "Sign-in failed.");
@@ -48,23 +61,24 @@ export default function Login() {
   return (
     <AuthLayout
       title="Welcome back"
-      subtitle="Sign in to your SARA AI workspace."
+      subtitle="Sign in to your SARA workspace."
       footer={
         <span>
           Need an account?{" "}
           <Link to="/register" className="font-medium text-accent2 hover:underline">
-            Request access
+            Create an account
           </Link>
         </span>
       }
     >
+      {googleReady ? (
+        <>
+          <GoogleSignInButton />
+          <AuthDivider />
+        </>
+      ) : null}
       <form onSubmit={submit} className="space-y-4">
         {error ? <Alert tone="error">{error}</Alert> : null}
-        {pending ? (
-          <Alert tone="warning" title="Approval required">
-            An administrator must approve your account before you can sign in.
-          </Alert>
-        ) : null}
 
         <Field label="Email" htmlFor="email">
           <Input
@@ -79,9 +93,8 @@ export default function Login() {
         </Field>
 
         <Field label="Password" htmlFor="password">
-          <Input
+          <PasswordInput
             id="password"
-            type="password"
             autoComplete="current-password"
             required
             value={password}

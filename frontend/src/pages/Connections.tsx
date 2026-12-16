@@ -41,7 +41,6 @@ import type {
   ProviderCatalogItem,
   ProviderModelRow,
 } from "../lib/types";
-import { useAuth } from "../stores/auth";
 
 type Category = "local" | "external";
 type AuthMethod = "bearer" | "header" | "none";
@@ -180,8 +179,8 @@ function healthOf(provider: Provider) {
 
 export default function Connections() {
   const queryClient = useQueryClient();
-  const user = useAuth((state) => state.user);
-  const isAdmin = Boolean(user?.is_admin);
+  // Every user manages their own private connections.
+  const isAdmin = true;
 
   const providersQuery = useQuery({
     queryKey: ["providers"],
@@ -566,7 +565,7 @@ export default function Connections() {
       <div className="mx-auto max-w-5xl space-y-6">
         <SectionHeader
           title="Connections"
-          description="Manage your AI providers and model endpoints."
+          description="Connect your own AI providers with your own API keys. Keys are private to your account, encrypted at rest and never shown in the browser."
           actions={
             <>
               <Button
@@ -598,13 +597,6 @@ export default function Connections() {
 
         <SettingsNav active="connections" />
 
-        {!isAdmin ? (
-          <Alert tone="info" title="Read-only view">
-            Connections are shared across the workspace and only administrators can add,
-            edit, test or remove them.
-          </Alert>
-        ) : null}
-
         {notice ? <Alert tone={notice.tone}>{notice.text}</Alert> : null}
 
         {providersQuery.isError ? (
@@ -628,7 +620,7 @@ export default function Connections() {
           <EmptyState
             icon={<Sparkles className="h-5 w-5" />}
             title="No connections yet"
-            description="Connect NVIDIA NIM or any hosted OpenAI-compatible API. Ollama is optional and is never installed or downloaded for you. Models are always discovered from the endpoint — never hardcoded."
+            description="Connect your own API key for OpenAI, Google Gemini, Anthropic, OpenRouter, Groq, NVIDIA NIM, DeepSeek, Mistral, Together AI, Cerebras or any OpenAI-compatible endpoint. Your keys and models are visible only to you. Models are always discovered from the endpoint — never hardcoded."
             action={
               isAdmin ? (
                 <Button onClick={() => openCreate("external")} icon={<Plus className="h-4 w-4" />}>

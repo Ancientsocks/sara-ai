@@ -93,7 +93,7 @@ and follow `BACKUP_RESTORE.md`.
 
 1. Open the app and choose **Request access**.
 2. The **first** account becomes the administrator and is approved automatically.
-3. Subsequent registrations return `pending_approval`; approve them in **Admin → Users**.
+3. Subsequent registrations are active immediately; no admin approval is needed.
 4. Go to **Connections → Add connection**:
    - Cloud (recommended): Provider `NVIDIA NIM` (base URL
      `https://integrate.api.nvidia.com/v1`), paste your NVIDIA API key.

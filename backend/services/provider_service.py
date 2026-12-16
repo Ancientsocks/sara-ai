@@ -114,13 +114,23 @@ def provider_to_dict(provider: Provider, model_count: int = 0) -> Dict:
     }
 
 
-async def get_provider_by_name(session: AsyncSession, name: str) -> Optional[Provider]:
-    result = await session.execute(select(Provider).where(Provider.name == name))
-    return result.scalar_one_or_none()
+async def get_provider_by_name(
+    session: AsyncSession, name: str, owner_id: Optional[object] = None
+) -> Optional[Provider]:
+    query = select(Provider).where(Provider.name == name)
+    if owner_id is not None:
+        query = query.where(Provider.owner_id == owner_id)
+    result = await session.execute(query.order_by(Provider.created_at))
+    return result.scalars().first()
 
 
-async def model_counts(session: AsyncSession) -> Dict[object, int]:
-    result = await session.execute(select(ProviderModel.provider_id))
+async def model_counts(session: AsyncSession, owner_id: Optional[object] = None) -> Dict[object, int]:
+    query = select(ProviderModel.provider_id).join(
+        Provider, Provider.id == ProviderModel.provider_id
+    )
+    if owner_id is not None:
+        query = query.where(Provider.owner_id == owner_id)
+    result = await session.execute(query)
     counts: Dict[object, int] = {}
     for (provider_id,) in result.all():
         counts[provider_id] = counts.get(provider_id, 0) + 1
@@ -133,52 +143,12 @@ async def run_connection_test(
     """Truthful connectivity test: a success requires a real provider response."""
 
     started = time.perf_counter()
-    spec = get_spec(provider.provider_type)
-    requires_key = bool(spec.requires_api_key) if spec else False
-    models: List[Any] = []
+    adapter = build_adapter(build_config(provider))
+    models = []
     chat_ok: Optional[bool] = None
     chat_model: Optional[str] = None
     error_payload: Optional[Dict] = None
-    stage = "config"
 
-    # Level 1: local configuration validation (instantaneous).
-    base_url = resolved_base_url(provider)
-    if not base_url or not base_url.lower().startswith(("http://", "https://")):
-        error_payload = {"message": "Base URL must be a full http:// or https:// URL."}
-    if requires_key and not decrypt_secret(provider.api_key_encrypted):
-        error_payload = {"message": "An API key is required for this provider."}
-    extra = provider.extra_config or {}
-    auth_method = str(extra.get("auth_method") or "bearer")
-    if auth_method == "header" and not extra.get("api_key_header"):
-        error_payload = {"message": "A custom API key header name is required."}
-    if error_payload:
-        latency_ms = int((time.perf_counter() - started) * 1000)
-        provider.last_tested_at = utcnow()
-        provider.last_test_ok = False
-        provider.last_test_message = error_payload["message"]
-        return {
-            "ok": False,
-            "provider": provider.name,
-            "latency_ms": latency_ms,
-            "models_discovered": 0,
-            "message": error_payload["message"],
-            "stage": "config",
-            "chat_ok": None,
-            "chat_model": None,
-            "error": error_payload,
-        }
-
-    # Level 2/3: authentication + model discovery with bounded timeouts.
-    stage = "discovery"
-    adapter = build_adapter(build_config(provider))
-    config = build_config(provider)
-    config = replace(
-        config,
-        timeout_seconds=min(int(config.timeout_seconds or 60), 20),
-        connect_timeout_seconds=min(int(config.connect_timeout_seconds or 15), 10),
-        max_retries=0,
-    )
-    adapter = build_adapter(config)
     try:
         models = await adapter.list_models()
     except ProviderError as exc:
@@ -187,44 +157,14 @@ async def run_connection_test(
         logger.warning("Provider %s test failed: %s", provider.name, exc.__class__.__name__)
         error_payload = {"message": f"Connection failed ({exc.__class__.__name__})."}
 
-    # Level 4 (optional, auth proof): one tiny completion for key providers.
-    # This is kept separate and bounded so it cannot block basic verification.
-    if not error_payload and requires_key and models:
-        stage = "model_test"
-        candidates = [m for m in models if "embed" not in str(m.model_id).lower()] or models
-        candidates = sorted(candidates, key=_chat_test_sort_key)[:3]
-        chat_failures: List[str] = []
-        for chosen in candidates:
-            chat_model = chosen.model_id
-            try:
-                result = await adapter.chat(
-                    chat_model,
-                    [{"role": "user", "content": "Reply with the single word OK."}],
-                    settings=ChatSettings(temperature=0.0, max_tokens=8),
-                )
-                if (result.get("content") or "").strip():
-                    chat_ok = True
-                    error_payload = None
-                    break
-                chat_failures.append(f"{chat_model}: empty completion")
-            except ProviderError as exc:
-                chat_failures.append(f"{chat_model}: {exc.message}")
-                if exc.status_code and 400 <= exc.status_code < 500 and exc.status_code != 429:
-                    chat_ok = False
-                else:
-                    chat_ok = None
-            except Exception as exc:  # noqa: BLE001
-                chat_failures.append(f"{chat_model}: {exc.__class__.__name__}")
-                chat_ok = None
-        else:
-            if error_payload is None:
-                chat_ok = False
-                error_payload = {"message": "No discovered model completed a chat request. " + "; ".join(chat_failures[:3])}
-
-    if check_chat and not error_payload and models and chat_ok is not True:
-        # Explicit full verification requested by the administrator.
-        stage = "model_test"
-        candidates = [m for m in models if "embed" not in str(m.model_id).lower()] or models
+    # A /models response alone is not proof of authentication: some gateways
+    # (including NVIDIA) list models even with an invalid key. For any provider
+    # that requires a key, verify a real completion. Try a few small models because
+    # a provider may list models that are not actually available to the account.
+    spec = get_spec(provider.provider_type)
+    requires_key = bool(spec.requires_api_key) if spec else False
+    if (check_chat or requires_key) and not error_payload and models:
+        candidates = [m for m in models if "embed" not in m.model_id.lower()] or models
         candidates = sorted(candidates, key=_chat_test_sort_key)[:3]
         chat_failures: List[str] = []
         for chosen in candidates:
@@ -242,23 +182,23 @@ async def run_connection_test(
                 chat_failures.append(f"{chat_model}: empty completion")
             except ProviderError as exc:
                 chat_failures.append(f"{chat_model}: {exc.message}")
-                if exc.status_code and 400 <= exc.status_code < 500 and exc.status_code != 429:
-                    error_payload = exc.as_dict()
             except Exception as exc:  # noqa: BLE001
-                chat_failures.append(f"{chosen.model_id}: {exc.__class__.__name__}")
-        if chat_ok is not True and error_payload is None:
+                chat_failures.append(f"{chat_model}: {exc.__class__.__name__}")
+        else:
             chat_ok = False
-            error_payload = {"message": "No discovered model completed a chat request. " + "; ".join(chat_failures[:3])}
+            chat_model = None
+            error_payload = {
+                "message": "No discovered model completed a chat request. "
+                + "; ".join(chat_failures[:3])
+            }
 
     latency_ms = int((time.perf_counter() - started) * 1000)
     ok = error_payload is None
     if ok:
-        stage = "connected"
         message = f"Connected. {len(models)} model{'s' if len(models) != 1 else ''} discovered."
         if chat_ok:
             message += f" Chat verified with {chat_model}."
     else:
-        stage = stage or "discovery"
         message = str(error_payload.get("message") if error_payload else "Connection failed.")
 
     provider.last_tested_at = utcnow()
@@ -273,7 +213,6 @@ async def run_connection_test(
         "latency_ms": latency_ms,
         "models_discovered": len(models),
         "message": message,
-        "stage": stage,
         "chat_ok": chat_ok,
         "chat_model": chat_model,
         "error": error_payload,
@@ -360,61 +299,144 @@ def model_row_to_dict(row: ProviderModel) -> Dict:
     }
 
 
-def _pricing_from_raw(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    pricing = raw.get("pricing") if isinstance(raw, dict) else None
-    if isinstance(pricing, dict):
-        return pricing
-    return None
+# Tokens that mark a model as something other than a text-chat model. The
+# chat picker must only offer models that hold a text conversation; voice, TTS,
+# image, video, embedding and safety models are excluded.
+_NON_CHAT_TOKENS = (
+    "embed",
+    "rerank",
+    "tts",
+    "text-to-speech",
+    "speech",
+    "transcribe",
+    "whisper",
+    "realtime",
+    "-live",
+    "live-",
+    "bidi",
+    "image",
+    "dall-e",
+    "dalle",
+    "nano-banana",
+    "stable-diffusion",
+    "flux",
+    "video",
+    "sora",
+    "lyria",
+    "music",
+    "audio",
+    "moderation",
+    "safety",
+    "guard",
+    "detector",
+    "computer-use",
+    "robotics",
+    "nvclip",
+    "pii",
+    "gliner",
+    "decider",
+    "calibration",
+    "riva-",
+    "nemoretriever",
+)
 
 
-def _is_free_model(model_id: str, raw: Dict[str, Any], capabilities: Dict[str, Any]) -> Optional[bool]:
-    lowered = model_id.lower()
-    if "free" in lowered or lowered.endswith(":free"):
-        return True
-    if isinstance(capabilities, dict) and capabilities.get("free") is True:
-        return True
-    pricing = raw.get("pricing") if isinstance(raw, dict) else None
-    if isinstance(pricing, dict):
+def is_text_chat_model(model_id: str, capabilities: Optional[Dict] = None) -> bool:
+    """True when a discovered model can be used for text chat."""
+
+    lowered = (model_id or "").lower()
+    if not lowered:
+        return False
+    if capabilities:
+        if capabilities.get("live") or capabilities.get("voice"):
+            return False
+        if capabilities.get("embeddings") or capabilities.get("image_generation"):
+            return False
+    return not any(token in lowered for token in _NON_CHAT_TOKENS)
+
+
+def _model_version(model_id: str) -> float:
+    name = (model_id or "").lower().split("/")[-1]
+    version = 0.0
+    for match in re.finditer(r"(?:^|[-_.])(\d+(?:\.\d+)?)(?=$|[-_.])", name):
         try:
-            prompt = float(pricing.get("prompt", pricing.get("input", 0)) or 0)
-            completion = float(pricing.get("completion", pricing.get("output", 0)) or 0)
-            return prompt == 0 and completion == 0
-        except (TypeError, ValueError):
-            return None
-    return None
+            value = float(match.group(1))
+        except ValueError:
+            continue
+        if value <= 20:
+            version = max(version, value)
+    return version
 
 
-async def registry_models(session: AsyncSession) -> List[Dict]:
-    result = await session.execute(
+def _model_tier(model_id: str) -> int:
+    name = (model_id or "").lower()
+    if any(token in name for token in ("ultra", "opus", "pro", "max", "large", "550b", "1t")):
+        return 4
+    if any(token in name for token in ("flash", "sonnet", "medium", "plus", "turbo")):
+        return 3
+    if any(token in name for token in ("lite", "mini", "nano", "small", "haiku", "lightning", "bolt")):
+        return 1
+    return 2
+
+
+def model_quality_score(model_id: str, verification_status: Optional[str]) -> float:
+    """Rank chat models so the best usable one is listed first."""
+
+    name = (model_id or "").lower()
+    score = 1000.0 if verification_status == "available" else 0.0
+    score += _model_tier(name) * 10.0
+    score += _model_version(name) * 5.0
+    if "preview" in name:
+        score -= 2.0
+    if "customtools" in name:
+        score -= 20.0
+    if "reasoning" in name:
+        score += 1.0
+    return score
+
+
+async def registry_models(session: AsyncSession, owner_id: Optional[object] = None) -> List[Dict]:
+    query = (
         select(ProviderModel, Provider)
         .join(Provider, Provider.id == ProviderModel.provider_id)
         .where(
             ProviderModel.is_enabled.is_(True),
             Provider.is_enabled.is_(True),
             # A model that failed a real completion is never offered for chat
-            # unless an administrator verifies it successfully again.
+            # unless it is verified successfully again.
             ProviderModel.verification_status != "unavailable",
         )
-        .order_by(Provider.name, ProviderModel.model_id)
     )
-    models: List[Dict] = []
+    if owner_id is not None:
+        query = query.where(Provider.owner_id == owner_id)
+    result = await session.execute(query.order_by(Provider.name, ProviderModel.model_id))
+    rows: List[Tuple[float, Dict]] = []
     for model, provider in result.all():
-        models.append(
-            {
-                "id": model.model_id,
-                "provider": provider.name,
-                "provider_type": provider.provider_type,
-                "display_name": model.display_name or model.model_id,
-                "context_length": model.context_length,
-                "max_output_tokens": model.max_output_tokens,
-                "capabilities": model.capabilities or {},
-                "verification_status": model.verification_status or "unverified",
-                "last_verified_at": model.last_verified_at,
-                "discovered_at": model.discovered_at,
-                "pricing": _pricing_from_raw(model.raw_metadata or {}),
-                "is_free": _is_free_model(model.model_id, model.raw_metadata or {}, model.capabilities or {}),
-            }
+        if not is_text_chat_model(model.model_id, model.capabilities or {}):
+            continue
+        status = model.verification_status or "unverified"
+        rows.append(
+            (
+                model_quality_score(model.model_id, status),
+                {
+                    "id": model.model_id,
+                    "provider": provider.name,
+                    "provider_type": provider.provider_type,
+                    "display_name": model.display_name or model.model_id,
+                    "context_length": model.context_length,
+                    "max_output_tokens": model.max_output_tokens,
+                    "capabilities": model.capabilities or {},
+                    "verification_status": status,
+                    "last_verified_at": model.last_verified_at,
+                    "discovered_at": model.discovered_at,
+                },
+            )
         )
+    rows.sort(key=lambda item: (-item[0], item[1]["provider"], item[1]["id"]))
+    models: List[Dict] = []
+    for index, (_score, entry) in enumerate(rows):
+        entry["is_recommended"] = index == 0
+        models.append(entry)
     return models
 
 
@@ -517,8 +539,13 @@ async def verify_models(
     return rows
 
 
-async def clear_default(session: AsyncSession, except_id: Optional[object] = None) -> None:
-    result = await session.execute(select(Provider).where(Provider.is_default.is_(True)))
+async def clear_default(
+    session: AsyncSession, except_id: Optional[object] = None, owner_id: Optional[object] = None
+) -> None:
+    query = select(Provider).where(Provider.is_default.is_(True))
+    if owner_id is not None:
+        query = query.where(Provider.owner_id == owner_id)
+    result = await session.execute(query)
     for provider in result.scalars().all():
         if except_id is None or provider.id != except_id:
             provider.is_default = False

@@ -14,7 +14,6 @@ from typing import List, Optional
 from sqlalchemy import (
     Boolean,
     DateTime,
-    Float,
     ForeignKey,
     Index,
     Integer,
@@ -35,7 +34,14 @@ class User(Base):
     id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
     email: Mapped[str] = mapped_column(String(255), nullable=False)
     email_lower: Mapped[str] = mapped_column(String(255), nullable=False, unique=True, index=True)
+    # Google-only accounts get a random unusable password hash.
     hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
+    google_sub: Mapped[Optional[str]] = mapped_column(String(255), unique=True, index=True)
+    name: Mapped[Optional[str]] = mapped_column(String(255))
+    picture_url: Mapped[Optional[str]] = mapped_column(String(1024))
+    auth_provider: Mapped[str] = mapped_column(String(32), nullable=False, default="password")
+    # Set for Google accounts created without a usable password.
+    has_password: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     is_disabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     is_admin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
@@ -74,9 +80,18 @@ class RefreshToken(Base):
 
 class Provider(Base):
     __tablename__ = "providers"
+    __table_args__ = (
+        UniqueConstraint("owner_id", "name", name="uq_providers_owner_name"),
+        Index("ix_providers_owner_id", "owner_id"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
-    name: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
+    # Each connection belongs to exactly one user. Legacy rows are assigned to
+    # the first administrator by migration 0005.
+    owner_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        GUID(), ForeignKey("users.id", ondelete="CASCADE"), nullable=True
+    )
+    name: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     provider_type: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
     display_name: Mapped[Optional[str]] = mapped_column(String(128))
     base_url: Mapped[Optional[str]] = mapped_column(String(512))
@@ -154,6 +169,10 @@ class Conversation(Base):
     )
 
     user: Mapped["User"] = relationship(back_populates="conversations")
+    project_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        GUID(), ForeignKey("projects.id", ondelete="SET NULL"), index=True
+    )
+    project: Mapped[Optional["Project"]] = relationship(back_populates="conversations")
     messages: Mapped[List["Message"]] = relationship(
         back_populates="conversation",
         cascade="all, delete-orphan",
@@ -203,9 +222,48 @@ class UploadedFile(Base):
     filename: Mapped[str] = mapped_column(String(255), nullable=False)
     content_type: Mapped[str] = mapped_column(String(128), nullable=False, default="application/octet-stream")
     file_size: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # Text extracted for document-aware chat/voice turns (never served raw).
+    extracted_text: Mapped[Optional[str]] = mapped_column(Text)
+    extraction_message: Mapped[Optional[str]] = mapped_column(String(255))
+    # How the text was obtained (pypdf, ocr, text, docx, ...).
+    extraction_method: Mapped[Optional[str]] = mapped_column(String(64))
+    page_count: Mapped[Optional[int]] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
+    project_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        GUID(), ForeignKey("projects.id", ondelete="SET NULL"), index=True
+    )
+
     owner: Mapped["User"] = relationship(back_populates="files")
+    chunks: Mapped[List["DocumentChunk"]] = relationship(
+        back_populates="file", cascade="all, delete-orphan", passive_deletes=True
+    )
+
+
+class DocumentChunk(Base):
+    """One retrievable passage of an uploaded document, with its vector."""
+
+    __tablename__ = "document_chunks"
+    __table_args__ = (
+        UniqueConstraint("file_id", "chunk_index", name="uq_document_chunks_file_chunk"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    file_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("files.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    chunk_index: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    page_number: Mapped[Optional[int]] = mapped_column(Integer)
+    section: Mapped[Optional[str]] = mapped_column(String(255))
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    embedding: Mapped[Optional[list]] = mapped_column(JSON)
+    embedding_model: Mapped[Optional[str]] = mapped_column(String(80))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+    file: Mapped["UploadedFile"] = relationship(back_populates="chunks")
 
 
 class AgentRecord(Base):
@@ -221,10 +279,34 @@ class AgentRecord(Base):
     system_prompt: Mapped[str] = mapped_column(Text, nullable=False, default="")
     capabilities: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     context: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    project_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        GUID(), ForeignKey("projects.id", ondelete="SET NULL"), index=True
+    )
     last_active: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+
+class Project(Base):
+    __tablename__ = "projects"
+    __table_args__ = (Index("ix_projects_owner_updated", "owner_id", "updated_at"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    instructions: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+    conversations: Mapped[List["Conversation"]] = relationship(
+        back_populates="project", passive_deletes=True
     )
 
 
@@ -239,96 +321,30 @@ class AuditEvent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 
-class UserPreference(Base):
-    __tablename__ = "user_preferences"
+class OAuthState(Base):
+    """One-time OAuth 2.0 state + nonce + PKCE verifier."""
 
-    user_id: Mapped[uuid.UUID] = mapped_column(
-        GUID(), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
-    )
-    usage_mode: Mapped[str] = mapped_column(String(32), nullable=False, default="balanced")
-    preferred_providers: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
-    max_cost_per_task_usd: Mapped[Optional[float]] = mapped_column(Float)
-    max_monthly_cost_usd: Mapped[Optional[float]] = mapped_column(Float)
-    paid_approval_required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    auto_fallback: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    preferred_coding_model: Mapped[Optional[str]] = mapped_column(String(255))
-    preferred_reasoning_model: Mapped[Optional[str]] = mapped_column(String(255))
-    preferred_fast_model: Mapped[Optional[str]] = mapped_column(String(255))
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
-    )
-
-
-class ModelPerformance(Base):
-    __tablename__ = "model_performance"
-    __table_args__ = (Index("ix_model_performance_user_model", "user_id", "provider", "model_id"),)
+    __tablename__ = "oauth_states"
 
     id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
-    user_id: Mapped[Optional[uuid.UUID]] = mapped_column(
-        GUID(), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
-    )
-    provider: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
-    model_id: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
-    task_type: Mapped[str] = mapped_column(String(32), nullable=False, default="general")
-    success: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    build_success: Mapped[Optional[bool]] = mapped_column(Boolean)
-    test_success: Mapped[Optional[bool]] = mapped_column(Boolean)
-    latency_ms: Mapped[Optional[int]] = mapped_column(Integer)
-    cost_usd: Mapped[Optional[float]] = mapped_column(Float)
+    state_hash: Mapped[str] = mapped_column(String(128), nullable=False, unique=True, index=True)
+    nonce: Mapped[str] = mapped_column(String(128), nullable=False)
+    code_verifier: Mapped[str] = mapped_column(String(128), nullable=False)
+    redirect_to: Mapped[Optional[str]] = mapped_column(String(1024))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
-
-
-class AgentTask(Base):
-    __tablename__ = "agent_tasks"
-
-    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
-    user_id: Mapped[uuid.UUID] = mapped_column(
-        GUID(), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
-    )
-    agent_type: Mapped[str] = mapped_column(String(64), nullable=False)
-    task: Mapped[str] = mapped_column(Text, nullable=False)
-    payload: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
-    status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending", index=True)
-    progress: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    current_step: Mapped[Optional[str]] = mapped_column(String(255))
-    result: Mapped[Optional[dict]] = mapped_column(JSON)
-    error: Mapped[Optional[str]] = mapped_column(Text)
-    cancelled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
-    )
-
-
-class AgentTaskStep(Base):
-    __tablename__ = "agent_task_steps"
-
-    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
-    task_id: Mapped[uuid.UUID] = mapped_column(
-        GUID(), ForeignKey("agent_tasks.id", ondelete="CASCADE"), nullable=False, index=True
-    )
-    step_index: Mapped[int] = mapped_column(Integer, nullable=False)
-    name: Mapped[str] = mapped_column(String(255), nullable=False)
-    agent_type: Mapped[str] = mapped_column(String(64), nullable=False)
-    status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
-    output: Mapped[Optional[dict]] = mapped_column(JSON)
-    error: Mapped[Optional[str]] = mapped_column(Text)
-    started_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
-    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
 
 
 __all__ = [
-    "User",
+    "OAuthState",
     "RefreshToken",
     "Provider",
     "ProviderModel",
     "Conversation",
     "Message",
     "UploadedFile",
+    "DocumentChunk",
     "AgentRecord",
+    "Project",
     "AuditEvent",
-    "UserPreference",
-    "ModelPerformance",
-    "AgentTask",
-    "AgentTaskStep",
 ]

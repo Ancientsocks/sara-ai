@@ -46,7 +46,7 @@ cd backend
 The suite uses a throw-away SQLite file in the system temp directory and httpx's ASGI
 transport. It covers:
 
-- bootstrap admin, pending approval, disabled accounts, refresh rotation, logout, CSRF
+- bootstrap admin, open registration, disabled accounts, refresh rotation, logout, CSRF
   origin rejection, password change;
 - conversation CRUD and cross-user isolation;
 - provider catalog, credential encryption/masking, admin-only management;

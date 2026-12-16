@@ -61,7 +61,7 @@ curl -fsS http://127.0.0.1/readyz
 docker compose --env-file .env.production logs --tail=50 backend
 ```
 
-Open `http://127.0.0.1` and create the administrator account. Later accounts need approval.
+Open `http://127.0.0.1` and create the administrator account. Later accounts are active at once.
 No AI provider is created or contacted at startup: add NVIDIA NIM (or another hosted
 provider) under **Connections** and run discovery. Ollama is optional.
 

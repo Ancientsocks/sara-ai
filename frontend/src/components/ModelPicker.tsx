@@ -68,7 +68,8 @@ export function ModelPicker({ value, onChange, disabled, align = "left" }: Model
       list.push(model);
       groups.set(model.provider, list);
     }
-    return Array.from(groups.entries()).sort(([a], [b]) => a.localeCompare(b));
+    // Keep the server order: the best model comes first inside its provider.
+    return Array.from(groups.entries());
   }, [models, search]);
 
   const unavailable = Boolean(value) && modelsQuery.isSuccess && !selected;
@@ -85,7 +86,7 @@ export function ModelPicker({ value, onChange, disabled, align = "left" }: Model
         disabled={disabled}
         onClick={() => setOpen((current) => !current)}
         className={cn(
-          "flex max-w-[20rem] items-center gap-2 rounded-xl border border-line/70 bg-surface/70 px-3 py-2 text-left text-sm transition hover:bg-elevated/70 disabled:opacity-50",
+          "flex w-full min-w-0 max-w-full items-center gap-2 rounded-xl border border-line/70 bg-surface/70 px-2.5 py-2 text-left text-sm transition hover:bg-elevated/70 disabled:opacity-50 sm:w-auto sm:max-w-[20rem] sm:px-3",
           unavailable && "border-amber-500/50",
         )}
         aria-haspopup="listbox"
@@ -192,6 +193,11 @@ export function ModelPicker({ value, onChange, disabled, align = "left" }: Model
                         </span>
                       </span>
                       <span className="flex shrink-0 items-center gap-1">
+                        {model.is_recommended ? (
+                          <span className="chip !border-accent/40 !px-1.5 !py-0 text-[10px] !text-accent">
+                            Best
+                          </span>
+                        ) : null}
                         {model.verification_status === "unverified" ? (
                           <span className="chip !px-1.5 !py-0 text-[10px] !border-amber-500/30 !text-amber-400">
                             unverified

@@ -13,7 +13,7 @@ from agents.base import AgentContext, AgentError, agent_types, get_agent
 from core.database import get_db
 from core.dependencies import get_current_user
 from core.security import utcnow
-from models import AgentRecord, User
+from models import AgentRecord, Project, User
 from schemas import AgentCreate, AgentUpdate
 
 router = APIRouter(prefix="/agents", tags=["agents"])
@@ -33,6 +33,7 @@ def _agent_dict(record: AgentRecord) -> dict:
         "last_active": record.last_active,
         "capabilities": record.capabilities or [],
         "context": record.context or {},
+        "project_id": str(record.project_id) if record.project_id else None,
     }
 
 
@@ -42,7 +43,7 @@ async def _require_agent(db: AsyncSession, agent_id: str, user: User) -> AgentRe
     except (ValueError, TypeError):
         raise HTTPException(status_code=404, detail="Agent not found.") from None
     record = await db.get(AgentRecord, identifier)
-    if record is None or (record.owner_id != user.id and not user.is_admin):
+    if record is None or record.owner_id != user.id:
         raise HTTPException(status_code=404, detail="Agent not found.")
     return record
 
@@ -50,12 +51,24 @@ async def _require_agent(db: AsyncSession, agent_id: str, user: User) -> AgentRe
 @router.get("")
 @router.get("/")
 async def list_agents(
+    project_id: Optional[str] = None,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    query = select(AgentRecord).order_by(AgentRecord.created_at.desc())
-    if not user.is_admin:
-        query = query.where(AgentRecord.owner_id == user.id)
+    # Agents are always private to their owner, including for administrators.
+    query = (
+        select(AgentRecord)
+        .where(AgentRecord.owner_id == user.id)
+        .order_by(AgentRecord.created_at.desc())
+    )
+    if project_id is not None:
+        if project_id in {"", "none", "null"}:
+            query = query.where(AgentRecord.project_id.is_(None))
+        else:
+            try:
+                query = query.where(AgentRecord.project_id == uuid.UUID(project_id))
+            except (ValueError, TypeError):
+                raise HTTPException(status_code=400, detail="Invalid project_id.") from None
     result = await db.execute(query)
     records = list(result.scalars().all())
     return _envelope("Agents loaded.", {"agents": [_agent_dict(record) for record in records]})
@@ -73,6 +86,7 @@ async def create_agent(
     name: str = "",
     description: str = "",
     system_prompt: str = "",
+    project_id: str = "",
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
@@ -83,6 +97,16 @@ async def create_agent(
     if not cleaned_name:
         raise HTTPException(status_code=400, detail="An agent name is required.")
 
+    project_uuid = None
+    if project_id:
+        try:
+            project_uuid = uuid.UUID(project_id)
+        except (ValueError, TypeError):
+            raise HTTPException(status_code=400, detail="Invalid project_id.") from None
+        project = await db.get(Project, project_uuid)
+        if project is None or project.owner_id != user.id:
+            raise HTTPException(status_code=404, detail="Project not found.")
+
     record = AgentRecord(
         owner_id=user.id,
         agent_type=agent_type,
@@ -91,6 +115,7 @@ async def create_agent(
         system_prompt=system_prompt[:8000],
         capabilities=list(implementation.capabilities),
         context={},
+        project_id=project_uuid,
     )
     db.add(record)
     await db.commit()

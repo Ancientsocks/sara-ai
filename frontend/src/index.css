@@ -33,6 +33,13 @@
   body,
   #root {
     height: 100%;
+    height: 100dvh;
+  }
+
+  html,
+  body {
+    overflow-x: hidden;
+    -webkit-tap-highlight-color: transparent;
   }
 
   body {
@@ -202,4 +209,72 @@
 
 .light .md pre {
   @apply bg-[#0f172a];
+}
+
+/* --- Mobile redesign ----------------------------------------------------------------- */
+/* Phone-first adjustments: compact spacing, comfortable touch targets, no sideways
+   scrolling, keyboard-aware full-height layout and safe-area padding. */
+@media (max-width: 767px) {
+  body {
+    overscroll-behavior: none;
+  }
+
+  .md {
+    @apply text-[0.9rem] leading-6;
+    overflow-wrap: anywhere;
+  }
+  .md pre {
+    @apply -mx-1 p-3 text-[0.78rem] leading-5;
+    max-width: calc(100vw - 1.5rem);
+  }
+  .md table {
+    display: block;
+    overflow-x: auto;
+    max-width: 100%;
+  }
+  .md h1 {
+    @apply mt-4 text-lg;
+  }
+  .md h2 {
+    @apply mt-4 text-base;
+  }
+
+  /* 16px inputs stop iOS Safari from zooming the page on focus. */
+  .input,
+  textarea,
+  select,
+  input {
+    font-size: 16px !important;
+  }
+
+  .card {
+    @apply rounded-xl;
+  }
+
+  button,
+  a.nav-item {
+    touch-action: manipulation;
+  }
+
+  .touch-target {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  .safe-bottom {
+    padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+  }
+
+  .safe-top {
+    padding-top: max(0.5rem, env(safe-area-inset-top));
+  }
+}
+
+@media (max-width: 380px) {
+  .md {
+    @apply text-[0.85rem] leading-[1.5rem];
+  }
+  .md pre {
+    @apply text-[0.72rem];
+  }
 }

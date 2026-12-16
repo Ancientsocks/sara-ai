@@ -4,16 +4,20 @@ import { Navigate, Outlet, Route, Routes } from "react-router-dom";
 import { AppShell } from "./components/AppShell";
 import { FullPageLoader } from "./components/ui";
 import Admin from "./pages/Admin";
+import AuthCallback from "./pages/AuthCallback";
 import Agents from "./pages/Agents";
 import Chat from "./pages/Chat";
 import Connections from "./pages/Connections";
 import Files from "./pages/Files";
 import Login from "./pages/Login";
 import NotFound from "./pages/NotFound";
-import Pending from "./pages/Pending";
+import Projects from "./pages/Projects";
 import Register from "./pages/Register";
 import SettingsPage from "./pages/Settings";
+import { queryClient } from "./lib/queryClient";
 import { useAuth } from "./stores/auth";
+import { useChat } from "./stores/chat";
+import { setPrefsOwner } from "./stores/prefs";
 import { applyTheme, useUI } from "./stores/ui";
 
 function SessionGate({ children }: { children: ReactNode }) {
@@ -22,7 +26,6 @@ function SessionGate({ children }: { children: ReactNode }) {
 
   if (status === "loading") return <FullPageLoader label="Restoring session" />;
   if (status !== "authenticated" || !user) return <Navigate to="/login" replace />;
-  if (user.is_approved === false) return <Navigate to="/pending" replace />;
   return <>{children}</>;
 }
 
@@ -32,7 +35,7 @@ function GuestGate({ children }: { children: ReactNode }) {
 
   if (status === "loading") return <FullPageLoader />;
   if (status === "authenticated" && user) {
-    return <Navigate to={user.is_approved === false ? "/pending" : "/chat"} replace />;
+    return <Navigate to="/chat" replace />;
   }
   return <>{children}</>;
 }
@@ -45,11 +48,18 @@ function AdminGate({ children }: { children: ReactNode }) {
 
 export default function App() {
   const bootstrap = useAuth((state) => state.bootstrap);
+  const userId = useAuth((state) => state.user?.id ?? null);
   const theme = useUI((state) => state.theme);
 
   useEffect(() => {
     void bootstrap();
   }, [bootstrap]);
+
+  // Chat preferences are stored per account in this browser, so two accounts
+  // using the same browser never see each other's settings.
+  useEffect(() => {
+    setPrefsOwner(userId);
+  }, [userId]);
 
   useEffect(() => {
     applyTheme(theme);
@@ -62,6 +72,14 @@ export default function App() {
 
   useEffect(() => {
     const onExpired = () => {
+      queryClient.clear();
+      useChat.setState({
+        conversations: [],
+        activeId: null,
+        loading: true,
+        error: null,
+        projectId: null,
+      });
       useAuth.setState({ user: null, status: "anonymous" });
     };
     window.addEventListener("sara:session-expired", onExpired);
@@ -86,7 +104,7 @@ export default function App() {
           </GuestGate>
         }
       />
-      <Route path="/pending" element={<Pending />} />
+      <Route path="/oauth/callback" element={<AuthCallback />} />
 
       <Route
         element={
@@ -97,6 +115,8 @@ export default function App() {
       >
         <Route path="/" element={<Navigate to="/chat" replace />} />
         <Route path="/chat" element={<Chat />} />
+        <Route path="/projects" element={<Projects />} />
+        <Route path="/projects/:projectId" element={<Chat />} />
         <Route path="/agents" element={<Agents />} />
         <Route path="/files" element={<Files />} />
         <Route path="/providers" element={<Navigate to="/settings/connections" replace />} />

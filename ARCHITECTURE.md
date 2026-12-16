@@ -30,7 +30,7 @@ backend/
     config.py              pydantic-settings configuration
     database.py            async engine, session factory, portable GUID type
     security.py            Argon2id, JWT, refresh hashing, Fernet, signed URLs
-    dependencies.py        bearer authentication, approval and admin guards
+    dependencies.py        bearer authentication and admin guards
     rate_limit.py          in-process sliding-window limiter (production only)
     logging.py             log setup (no bodies or credentials)
   models/                  users, refresh tokens, providers, models, conversations,
@@ -50,7 +50,7 @@ backend/
 
 | Table | Purpose | Key relationships |
 |---|---|---|
-| `users` | Accounts, approval and role flags | 1–N conversations, refresh tokens, files |
+| `users` | Accounts and role flags | 1–N conversations, refresh tokens, files |
 | `refresh_tokens` | Hashed rotating refresh tokens | N–1 users, cascade delete |
 | `providers` | Workspace-wide connections | 1–N provider_models |
 | `provider_models` | Discovered models and enable flags | N–1 providers, unique (provider, model) |

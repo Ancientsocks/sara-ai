@@ -19,6 +19,7 @@ import {
   Button,
   Field,
   Input,
+  PasswordInput,
   SectionHeader,
   Textarea,
   Toggle,
@@ -56,6 +57,8 @@ export default function SettingsPage() {
   const [saved, setSaved] = useState(false);
 
   const changePassword = useAuth((state) => state.changePassword);
+  const setPassword = useAuth((state) => state.setPassword);
+  const hasPassword = user?.has_password !== false;
   const [passwords, setPasswords] = useState({ current: "", next: "", confirm: "" });
   const [passwordBusy, setPasswordBusy] = useState(false);
   const [passwordNotice, setPasswordNotice] = useState<
@@ -74,11 +77,17 @@ export default function SettingsPage() {
     }
     setPasswordBusy(true);
     try {
-      await changePassword(passwords.current, passwords.next);
+      if (hasPassword) {
+        await changePassword(passwords.current, passwords.next);
+      } else {
+        await setPassword(passwords.next);
+      }
       setPasswords({ current: "", next: "", confirm: "" });
       setPasswordNotice({
         tone: "success",
-        text: "Password updated. Other sessions have been signed out.",
+        text: hasPassword
+          ? "Password updated. Other sessions have been signed out."
+          : "Password set. You can now sign in with email and password too.",
       });
     } catch (error) {
       setPasswordNotice({
@@ -126,9 +135,6 @@ export default function SettingsPage() {
                     "member"
                   )}
                 </Badge>
-                <Badge tone={user?.is_approved === false ? "amber" : "green"}>
-                  {user?.is_approved === false ? "pending approval" : "approved"}
-                </Badge>
                 <span>member since {formatDate(user?.created_at)}</span>
               </div>
               <p className="font-mono text-[10px] text-muted/70">{user?.id}</p>
@@ -139,26 +145,34 @@ export default function SettingsPage() {
         <section className="card p-5">
           <div className="mb-4 flex items-center gap-2">
             <KeyRound className="h-4 w-4 text-accent" />
-            <h2 className="text-sm font-semibold text-ink">Password</h2>
+            <h2 className="text-sm font-semibold text-ink">
+              {hasPassword ? "Password" : "Set a password"}
+            </h2>
           </div>
+          {!hasPassword ? (
+            <p className="mb-3 text-xs text-muted">
+              You signed in with Google. Add a password to also sign in with email and
+              password. You do not need a current password.
+            </p>
+          ) : null}
           {passwordNotice ? <Alert tone={passwordNotice.tone}>{passwordNotice.text}</Alert> : null}
           <div className="mt-3 space-y-3">
-            <Field label="Current password" htmlFor="current-password">
-              <Input
-                id="current-password"
-                type="password"
-                autoComplete="current-password"
-                value={passwords.current}
-                onChange={(event) =>
-                  setPasswords((state) => ({ ...state, current: event.target.value }))
-                }
-              />
-            </Field>
+            {hasPassword ? (
+              <Field label="Current password" htmlFor="current-password">
+                <PasswordInput
+                  id="current-password"
+                  autoComplete="current-password"
+                  value={passwords.current}
+                  onChange={(event) =>
+                    setPasswords((state) => ({ ...state, current: event.target.value }))
+                  }
+                />
+              </Field>
+            ) : null}
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="New password" htmlFor="new-password" hint="Minimum 8 characters.">
-                <Input
+                <PasswordInput
                   id="new-password"
-                  type="password"
                   autoComplete="new-password"
                   value={passwords.next}
                   onChange={(event) =>
@@ -167,9 +181,8 @@ export default function SettingsPage() {
                 />
               </Field>
               <Field label="Confirm new password" htmlFor="confirm-password">
-                <Input
+                <PasswordInput
                   id="confirm-password"
-                  type="password"
                   autoComplete="new-password"
                   value={passwords.confirm}
                   onChange={(event) =>
@@ -180,7 +193,7 @@ export default function SettingsPage() {
             </div>
             <div className="flex justify-end">
               <Button loading={passwordBusy} onClick={() => void submitPassword()}>
-                Update password
+                {hasPassword ? "Update password" : "Set password"}
               </Button>
             </div>
           </div>

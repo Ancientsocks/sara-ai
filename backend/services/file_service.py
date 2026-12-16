@@ -20,7 +20,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.config import settings
 from core.security import sign_download_token
-from models import UploadedFile, User
+from models import Project, UploadedFile, User
+from services import document_service
 
 logger = logging.getLogger("sara.files")
 
@@ -51,11 +52,26 @@ def to_dict(row: UploadedFile) -> dict:
         "content_type": row.content_type,
         "file_size": row.file_size,
         "url": public_url(row),
+        "has_text": bool(row.extracted_text),
+        "text_chars": len(row.extracted_text or ""),
+        "extraction_message": row.extraction_message,
+        "extraction_method": row.extraction_method,
+        "page_count": row.page_count,
+        "project_id": row.project_id,
         "uploaded_at": row.created_at,
     }
 
 
-async def save_upload(session: AsyncSession, owner: User, upload: UploadFile) -> UploadedFile:
+async def save_upload(
+    session: AsyncSession,
+    owner: User,
+    upload: UploadFile,
+    project_id: Optional[uuid.UUID] = None,
+) -> UploadedFile:
+    if project_id is not None:
+        project = await session.get(Project, project_id)
+        if project is None or project.owner_id != owner.id:
+            raise HTTPException(status_code=404, detail="Project not found.")
     original = sanitise_filename(upload.filename or "file")
     suffix = Path(original).suffix[:16]
     stored_name = f"{uuid.uuid4().hex}{suffix}"
@@ -90,12 +106,15 @@ async def save_upload(session: AsyncSession, owner: User, upload: UploadFile) ->
             detail={"error": "empty_file", "message": "The uploaded file is empty."},
         )
 
+    # Text extraction, chunking and embeddings are done by document_index so
+    # the stored file, its chunks and the extracted text are always in sync.
     row = UploadedFile(
         owner_id=owner.id,
         stored_name=stored_name,
         filename=original,
         content_type=upload.content_type or "application/octet-stream",
         file_size=size,
+        project_id=project_id,
     )
     session.add(row)
     await session.flush()
@@ -103,10 +122,22 @@ async def save_upload(session: AsyncSession, owner: User, upload: UploadFile) ->
     return row
 
 
-async def list_files(session: AsyncSession, user: User) -> list[UploadedFile]:
-    query = select(UploadedFile).order_by(UploadedFile.created_at.desc())
-    if not user.is_admin:
-        query = query.where(UploadedFile.owner_id == user.id)
+async def list_files(
+    session: AsyncSession,
+    user: User,
+    *,
+    project_id: Optional[uuid.UUID] = None,
+    unassigned: bool = False,
+) -> list[UploadedFile]:
+    query = (
+        select(UploadedFile)
+        .where(UploadedFile.owner_id == user.id)
+        .order_by(UploadedFile.created_at.desc())
+    )
+    if project_id is not None:
+        query = query.where(UploadedFile.project_id == project_id)
+    elif unassigned:
+        query = query.where(UploadedFile.project_id.is_(None))
     result = await session.execute(query)
     return list(result.scalars().all())
 
@@ -115,7 +146,7 @@ async def get_file(session: AsyncSession, file_id: uuid.UUID, user: User) -> Upl
     row = await session.get(UploadedFile, file_id)
     if row is None:
         raise HTTPException(status_code=404, detail="File not found.")
-    if not user.is_admin and row.owner_id != user.id:
+    if row.owner_id != user.id:
         raise HTTPException(status_code=404, detail="File not found.")
     return row
 

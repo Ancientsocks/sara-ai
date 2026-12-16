@@ -21,6 +21,10 @@ class ORMModel(BaseModel):
 class UserOut(ORMModel):
     id: UUID
     email: str
+    name: Optional[str] = None
+    picture_url: Optional[str] = None
+    auth_provider: str = "password"
+    has_password: bool = True
     is_admin: bool
     is_active: bool = True
     is_disabled: bool = False
@@ -60,6 +64,19 @@ class LoginRequest(BaseModel):
 class ChangePasswordRequest(BaseModel):
     current_password: str = Field(min_length=1, max_length=128)
     new_password: str = Field(min_length=8, max_length=128)
+
+
+class SetPasswordRequest(BaseModel):
+    """First password for an account that signed in with Google only."""
+
+    new_password: str = Field(min_length=8, max_length=128)
+
+    @field_validator("new_password")
+    @classmethod
+    def _password_strength(cls, value: str) -> str:
+        if value.strip() != value:
+            raise ValueError("Password must not start or end with whitespace")
+        return value
 
 
 # --- Providers ----------------------------------------------------------------------
@@ -188,7 +205,6 @@ class ConnectionTestResultOut(BaseModel):
     latency_ms: int
     models_discovered: int
     message: str
-    stage: Optional[str] = None
     chat_ok: Optional[bool] = None
     chat_model: Optional[str] = None
     error: Optional[Dict[str, Any]] = None
@@ -211,36 +227,12 @@ class ModelInfoOut(BaseModel):
     verification_status: Literal["unverified", "available", "unavailable"] = "unverified"
     last_verified_at: Optional[datetime] = None
     discovered_at: Optional[datetime] = None
+    is_recommended: bool = False
 
 
 class ModelListResponse(BaseModel):
     model_count: int
     models: List[ModelInfoOut]
-
-
-class ModelRouteRequest(BaseModel):
-    task_type: str = "general"
-    preference: Literal[
-        "auto", "free_only", "lowest_cost", "fastest", "best_quality",
-        "specific_provider", "specific_model",
-    ] = "auto"
-    usage_mode: Literal["free_only", "free_first", "balanced", "best_quality", "manual"] = "balanced"
-    provider: Optional[str] = None
-    model_id: Optional[str] = None
-    require_tools: Optional[bool] = None
-    require_vision: Optional[bool] = None
-    min_context: Optional[int] = None
-    max_cost_per_task_usd: Optional[float] = None
-
-
-class ModelRouteResponse(BaseModel):
-    selected: Optional[ModelInfoOut] = None
-    reason: str
-    fallbacks: List[ModelInfoOut] = []
-    task_type: str
-    preference: str
-    estimated_cost_usd: Optional[float] = None
-    requires_paid_approval: bool = False
 
 
 # --- Conversations ------------------------------------------------------------------
@@ -266,6 +258,7 @@ class ConversationSummaryOut(BaseModel):
     title: str
     model: Optional[str] = None
     provider: Optional[str] = None
+    project_id: Optional[UUID] = None
     message_count: int = 0
     preview: Optional[str] = None
     created_at: datetime
@@ -288,12 +281,15 @@ class ConversationCreate(BaseModel):
     title: str = Field(default="New chat", max_length=255)
     provider: Optional[str] = None
     model: Optional[str] = None
+    project_id: Optional[UUID] = None
 
 
 class ConversationUpdate(BaseModel):
     title: Optional[str] = Field(default=None, max_length=255)
     provider: Optional[str] = None
     model: Optional[str] = None
+    # Omitted leaves the project unchanged; an empty string moves it out of any project.
+    project_id: Optional[str] = None
 
 
 class ChatRequestMessage(BaseModel):
@@ -314,6 +310,51 @@ class ChatRequest(BaseModel):
     client_message_id: Optional[str] = Field(default=None, max_length=128)
     regenerate_message_id: Optional[UUID] = None
     edit_message_id: Optional[UUID] = None
+    # Uploaded documents to retrieve context from for this turn.
+    document_ids: List[UUID] = []
+
+
+class VoiceSessionCreate(BaseModel):
+    conversation_id: UUID
+    model: str = Field(min_length=1, max_length=255)
+    provider: Optional[str] = None
+    transport: str = "browser"
+
+
+class VoiceSessionOut(BaseModel):
+    id: str
+    conversation_id: UUID
+    model: str
+    provider: Optional[str] = None
+    transport: str = "browser"
+    started_at: datetime
+
+
+class LiveTicketRequest(BaseModel):
+    conversation_id: UUID
+
+
+class LiveTicketOut(BaseModel):
+    ticket: str
+    expires_in: int
+
+
+class LiveVoiceModelOut(BaseModel):
+    id: str
+    label: str
+    recommended: bool = False
+
+
+class LiveVoiceOptionsOut(BaseModel):
+    models: List[LiveVoiceModelOut]
+    selected_model: str
+    voices: List[str]
+    selected_voice: str
+
+
+class LiveVoiceOptionsUpdate(BaseModel):
+    model: Optional[str] = Field(default=None, max_length=255)
+    voice: Optional[str] = Field(default=None, max_length=64)
 
 
 class ChatResultOut(BaseModel):
@@ -324,6 +365,40 @@ class ChatResultOut(BaseModel):
     finish_reason: Optional[str] = None
     usage: Dict[str, Any] = {}
     latency_ms: Optional[int] = None
+
+
+# --- Projects -----------------------------------------------------------------------
+
+class ProjectOut(BaseModel):
+    id: UUID
+    name: str
+    description: str = ""
+    instructions: str = ""
+    conversation_count: int = 0
+    file_count: int = 0
+    agent_count: int = 0
+    created_at: datetime
+    updated_at: datetime
+
+
+class ProjectEnvelope(BaseModel):
+    project: ProjectOut
+
+
+class ProjectListResponse(BaseModel):
+    projects: List[ProjectOut]
+
+
+class ProjectCreate(BaseModel):
+    name: str = Field(default="New project", max_length=255)
+    description: str = ""
+    instructions: str = ""
+
+
+class ProjectUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, max_length=255)
+    description: Optional[str] = None
+    instructions: Optional[str] = None
 
 
 # --- Agents -------------------------------------------------------------------------
@@ -377,27 +452,3 @@ class AdminStatsResponse(BaseModel):
 
 class AdminUsersResponse(BaseModel):
     users: List[UserOut]
-
-
-class UserPreferenceOut(BaseModel):
-    usage_mode: str
-    preferred_providers: List[str] = []
-    max_cost_per_task_usd: Optional[float] = None
-    max_monthly_cost_usd: Optional[float] = None
-    paid_approval_required: bool = True
-    auto_fallback: bool = True
-    preferred_coding_model: Optional[str] = None
-    preferred_reasoning_model: Optional[str] = None
-    preferred_fast_model: Optional[str] = None
-
-
-class UserPreferenceUpdate(BaseModel):
-    usage_mode: Optional[str] = None
-    preferred_providers: Optional[List[str]] = None
-    max_cost_per_task_usd: Optional[float] = None
-    max_monthly_cost_usd: Optional[float] = None
-    paid_approval_required: Optional[bool] = None
-    auto_fallback: Optional[bool] = None
-    preferred_coding_model: Optional[str] = None
-    preferred_reasoning_model: Optional[str] = None
-    preferred_fast_model: Optional[str] = None

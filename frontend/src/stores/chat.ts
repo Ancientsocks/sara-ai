@@ -25,6 +25,7 @@ export interface Conversation {
   title: string;
   model: string;
   provider?: string | null;
+  projectId: string | null;
   messages: ChatMessage[];
   createdAt: string;
   updatedAt: string;
@@ -37,9 +38,16 @@ interface ChatState {
   activeId: string | null;
   loading: boolean;
   error: string | null;
-  bootstrap: () => Promise<void>;
+  /** null = the ungrouped chat list, otherwise the project workspace. */
+  projectId: string | null;
+  bootstrap: (projectId?: string | null) => Promise<void>;
   loadConversation: (id: string) => Promise<void>;
-  createConversation: (model: string, provider?: string | null) => Promise<string>;
+  createConversation: (
+    model: string,
+    provider?: string | null,
+    projectId?: string | null,
+  ) => Promise<string>;
+  moveConversation: (id: string, projectId: string | null) => Promise<void>;
   deleteConversation: (id: string) => Promise<void>;
   setActive: (id: string | null) => void;
   renameConversation: (id: string, title: string) => Promise<void>;
@@ -84,6 +92,7 @@ function mapConversation(row: any): Conversation {
     title: row.title ?? "New chat",
     model: row.model ?? "",
     provider: row.provider ?? null,
+    projectId: row.project_id ?? null,
     messages: Array.isArray(row.messages) ? row.messages.map(mapMessage) : [],
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -99,11 +108,15 @@ export const useChat = create<ChatState>((set, get) => ({
   // conversation, otherwise an empty list on first render creates duplicates.
   loading: true,
   error: null,
+  projectId: null,
 
-  bootstrap: async () => {
-    set({ loading: true, error: null });
+  bootstrap: async (projectId = null) => {
+    set({ loading: true, error: null, projectId });
+    const query = projectId
+      ? `?project_id=${encodeURIComponent(projectId)}`
+      : "?project_id=none";
     try {
-      const data = await api<{ conversations: any[] }>("/api/conversations");
+      const data = await api<{ conversations: any[] }>(`/api/conversations${query}`);
       const conversations = (data.conversations ?? []).map(mapConversation);
       set({
         conversations,
@@ -130,13 +143,14 @@ export const useChat = create<ChatState>((set, get) => ({
     }));
   },
 
-  createConversation: async (model, provider) => {
+  createConversation: async (model, provider, projectId = null) => {
     const data = await api<{ conversation: any }>("/api/conversations", {
       method: "POST",
       body: {
         title: "New chat",
         provider: provider ?? null,
         model: model || null,
+        project_id: projectId || null,
       },
     });
     const conversation = mapConversation(data.conversation);
@@ -146,6 +160,19 @@ export const useChat = create<ChatState>((set, get) => ({
       activeId: conversation.id,
     }));
     return conversation.id;
+  },
+
+  moveConversation: async (id, projectId) => {
+    await api(`/api/conversations/${id}`, {
+      method: "PATCH",
+      body: { project_id: projectId ?? "" },
+    });
+    set((state) => ({
+      conversations: state.conversations.filter((item) => item.id !== id),
+      activeId: state.activeId === id ? null : state.activeId,
+    }));
+    const activeId = get().activeId;
+    if (activeId) await get().loadConversation(activeId).catch(() => {});
   },
 
   deleteConversation: async (id) => {

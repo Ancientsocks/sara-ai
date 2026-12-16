@@ -45,7 +45,7 @@ class OpenAICompatibleProvider(BaseProvider):
         # OpenRouter asks for attribution headers but treats them as optional.
         if self.config.provider_type == "openrouter":
             headers["HTTP-Referer"] = "https://sara.local"
-            headers["X-Title"] = "SARA AI"
+            headers["X-Title"] = "SARA"
         return headers
 
     async def list_models(self) -> List[ModelDescriptor]:

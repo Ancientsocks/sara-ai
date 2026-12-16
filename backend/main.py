@@ -39,13 +39,13 @@ async def lifespan(app: FastAPI):
     # Providers are never created, probed or populated at startup. A fresh
     # workspace starts with zero connections and works with cloud providers only;
     # Ollama is an optional connection an administrator adds manually.
-    logger.info("SARA AI started environment=%s", settings.environment)
+    logger.info("SARA started environment=%s", settings.environment)
     yield
     await engine.dispose()
 
 
 app = FastAPI(
-    title="SARA AI",
+    title="SARA",
     description="Your private AI. Your workspace.",
     version="1.0.0",
     lifespan=lifespan,

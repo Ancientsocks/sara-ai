@@ -13,7 +13,7 @@ export default defineConfig(({ mode }) => {
       strictPort: false,
       proxy: {
         "/auth": { target, changeOrigin: false },
-        "/api": { target, changeOrigin: false },
+        "/api": { target, changeOrigin: false, ws: true },
         "/uploads": { target, changeOrigin: false },
         "/healthz": { target, changeOrigin: false },
         "/readyz": { target, changeOrigin: false },

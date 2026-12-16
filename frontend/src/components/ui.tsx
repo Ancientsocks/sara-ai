@@ -1,5 +1,5 @@
 import clsx from "clsx";
-import { Loader2, X } from "lucide-react";
+import { Eye, EyeOff, Loader2, X } from "lucide-react";
 import {
   type ButtonHTMLAttributes,
   type InputHTMLAttributes,
@@ -7,6 +7,7 @@ import {
   type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
   useEffect,
+  useState,
 } from "react";
 
 export function cn(...values: Array<string | false | null | undefined>): string {
@@ -62,6 +63,27 @@ export function Button({
 
 export function Input({ className, ...rest }: InputHTMLAttributes<HTMLInputElement>) {
   return <input className={cn("input", className)} {...rest} />;
+}
+
+export function PasswordInput({ className, ...rest }: InputHTMLAttributes<HTMLInputElement>) {
+  const [show, setShow] = useState(false);
+  return (
+    <div className="relative">
+      <input
+        className={cn("input pr-10", className)}
+        type={show ? "text" : "password"}
+        {...rest}
+      />
+      <button
+        type="button"
+        onClick={() => setShow((value) => !value)}
+        className="absolute right-2 top-1/2 -translate-y-1/2 text-muted transition hover:text-ink"
+        aria-label={show ? "Hide password" : "Show password"}
+      >
+        {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+      </button>
+    </div>
+  );
 }
 
 export function Textarea({

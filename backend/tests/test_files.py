@@ -23,12 +23,18 @@ async def test_upload_list_download_delete(client, admin):
     assert listing.status_code == 200
     assert [row["file_id"] for row in listing.json()] == [info["file_id"]]
 
-    download = await client.get(info["url"])
+    # A download requires both a valid signed link and the owner's session.
+    anonymous = await client.get(info["url"])
+    assert anonymous.status_code == 401
+
+    download = await client.get(info["url"], headers=auth(admin["token"]))
     assert download.status_code == 200
     assert download.content == b"hello sara"
     assert "attachment" in download.headers["content-disposition"]
 
-    tampered = await client.get(info["url"].replace("token=", "token=x"))
+    tampered = await client.get(
+        info["url"].replace("token=", "token=x"), headers=auth(admin["token"])
+    )
     assert tampered.status_code == 403
 
     deleted = await client.delete(
@@ -54,6 +60,20 @@ async def test_uploads_are_private_between_users(client, admin, member):
         f"/api/files/{info['file_id']}", headers=auth(member["token"])
     )
     assert denied.status_code == 404
+
+    # Even with the exact signed URL, another user cannot download the file.
+    stolen = await client.get(info["url"], headers=auth(member["token"]))
+    assert stolen.status_code == 404
+
+    # The admin does not list another member's file either.
+    member_upload = await client.post(
+        "/api/files/upload",
+        headers=auth(member["token"]),
+        files={"file": ("member.txt", b"member data", "text/plain")},
+    )
+    assert member_upload.status_code == 201
+    admin_listing = await client.get("/api/files", headers=auth(admin["token"]))
+    assert all(row["filename"] != "member.txt" for row in admin_listing.json())
 
 
 async def test_safe_filename_and_size_limit(client, admin, monkeypatch):

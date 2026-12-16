@@ -21,9 +21,9 @@ export function AuthLayout({
             <Sparkles className="h-5 w-5" />
           </div>
           <div>
-            <p className="text-base font-semibold tracking-wide">SARA AI</p>
+            <p className="text-base font-semibold tracking-wide">SARA</p>
             <p className="text-[11px] uppercase tracking-[0.22em] text-muted">
-              Self-hosted workspace
+              Private AI workspace
             </p>
           </div>
         </div>
@@ -33,8 +33,9 @@ export function AuthLayout({
             One private workspace for every model you run.
           </h1>
           <p className="mt-3 text-sm leading-relaxed text-muted">
-            Chat with local Ollama models or any cloud provider you connect, keep your
-            conversations on your own hardware, and manage access for the people you trust.
+            Create your free account, connect your own AI provider keys, and chat with
+            any model you choose. Your conversations, files and credentials stay private
+            to you.
           </p>
           <ul className="mt-8 space-y-3 text-sm text-muted">
             <li className="flex items-center gap-3">
@@ -47,13 +48,13 @@ export function AuthLayout({
             </li>
             <li className="flex items-center gap-3">
               <ShieldCheck className="h-4 w-4 text-accent" />
-              Encrypted credentials, administrator approval
+              Encrypted credentials, private workspace per user
             </li>
           </ul>
         </div>
 
         <p className="relative text-[11px] text-muted/70">
-          Your data stays on your server. No telemetry, no third-party accounts.
+          Your API keys are encrypted at rest and never sent to the browser.
         </p>
       </section>
 
@@ -63,7 +64,7 @@ export function AuthLayout({
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-accent to-accent2 text-white">
               <Sparkles className="h-4 w-4" />
             </div>
-            <p className="text-sm font-semibold tracking-wide">SARA AI</p>
+            <p className="text-sm font-semibold tracking-wide">SARA</p>
           </div>
           <h2 className="text-2xl font-semibold tracking-tight">{title}</h2>
           <p className="mt-1.5 text-sm text-muted">{subtitle}</p>

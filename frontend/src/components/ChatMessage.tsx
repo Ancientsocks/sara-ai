@@ -7,10 +7,13 @@ import {
   RotateCcw,
   Sparkles,
   Trash2,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { formatTokens } from "../lib/format";
+import { speak, speechSynthesisSupported, stopSpeaking } from "../lib/speech";
 import type { ChatMessage as ChatMessageModel } from "../stores/chat";
 import { Markdown } from "./Markdown";
 import { Button, Textarea } from "./ui";
@@ -35,8 +38,23 @@ export function ChatMessage({
   const [copied, setCopied] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(message.content);
+  const [speaking, setSpeaking] = useState(false);
 
   const isUser = message.role === "user";
+
+  // Read the reply aloud with the browser's own voice; the button toggles playback.
+  const toggleSpeak = () => {
+    if (speaking) {
+      stopSpeaking();
+      setSpeaking(false);
+      return;
+    }
+    const started = speak(message.content, {
+      onEnd: () => setSpeaking(false),
+      onError: () => setSpeaking(false),
+    });
+    setSpeaking(started);
+  };
 
   const copy = async () => {
     try {
@@ -94,7 +112,7 @@ export function ChatMessage({
           </div>
         )}
 
-        <div className="flex items-center gap-1 opacity-0 transition group-hover:opacity-100 focus-within:opacity-100">
+        <div className="flex items-center gap-1 opacity-100 transition focus-within:opacity-100 sm:opacity-0 sm:group-hover:opacity-100">
           <IconButton label="Edit message" onClick={() => { setDraft(message.content); setEditing(true); }}>
             <Pencil className="h-3.5 w-3.5" />
           </IconButton>
@@ -126,6 +144,24 @@ export function ChatMessage({
           ) : null}
           {message.latencyMs ? <span>· {message.latencyMs} ms</span> : null}
           {message.stopped ? <span className="text-amber-400">· stopped</span> : null}
+          {!streaming && message.content ? (
+            <button
+              type="button"
+              title={speaking ? "Stop reading aloud" : "Read this reply aloud"}
+              aria-label={speaking ? "Stop reading aloud" : "Read this reply aloud"}
+              aria-pressed={speaking}
+              onClick={toggleSpeak}
+              disabled={!speechSynthesisSupported()}
+              className={clsx(
+                "rounded-md p-1 transition disabled:cursor-not-allowed disabled:opacity-40",
+                speaking
+                  ? "bg-accent/20 text-accent"
+                  : "text-muted hover:bg-elevated hover:text-ink",
+              )}
+            >
+              {speaking ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+            </button>
+          ) : null}
         </div>
 
         {message.error ? (
@@ -153,7 +189,7 @@ export function ChatMessage({
         ) : null}
 
         {!streaming ? (
-          <div className="mt-2 flex items-center gap-1 opacity-0 transition group-hover:opacity-100 focus-within:opacity-100">
+          <div className="mt-2 flex items-center gap-1 opacity-100 transition focus-within:opacity-100 sm:opacity-0 sm:group-hover:opacity-100">
             <IconButton label="Copy response" onClick={copy}>
               {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
             </IconButton>
@@ -189,8 +225,8 @@ function IconButton({
       title={label}
       aria-label={label}
       onClick={onClick}
-      className={clsx(
-        "rounded-lg p-1.5 text-muted transition hover:bg-elevated hover:text-ink",
+              className={clsx(
+        "rounded-lg p-2 text-muted transition hover:bg-elevated hover:text-ink sm:p-1.5",
         danger && "hover:text-rose-400",
       )}
     >

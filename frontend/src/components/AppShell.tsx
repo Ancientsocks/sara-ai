@@ -1,8 +1,7 @@
 import clsx from "clsx";
 import {
-  Bot,
   Cable,
-  FolderOpen,
+  FolderKanban,
   LogOut,
   Menu,
   MessageSquare,
@@ -19,7 +18,7 @@ import { useQuery } from "@tanstack/react-query";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 
 import { api } from "../lib/api";
-import type { ModelListResponse } from "../lib/types";
+import type { ModelListResponse, Project } from "../lib/types";
 import { useAuth } from "../stores/auth";
 import { useChat } from "../stores/chat";
 import { useUI } from "../stores/ui";
@@ -27,8 +26,7 @@ import { cn } from "./ui";
 
 const navigation = [
   { to: "/chat", label: "Chat", icon: MessageSquare },
-  { to: "/agents", label: "Agents", icon: Bot },
-  { to: "/files", label: "Files", icon: FolderOpen },
+  { to: "/projects", label: "Projects", icon: FolderKanban },
   { to: "/settings/connections", label: "Connections", icon: Cable },
   { to: "/settings", label: "Settings", icon: Settings },
 ];
@@ -41,7 +39,7 @@ export function Brand({ compact }: { compact?: boolean }) {
       </div>
       {!compact ? (
         <div className="leading-tight">
-          <p className="text-sm font-semibold tracking-wide text-ink">SARA AI</p>
+          <p className="text-sm font-semibold tracking-wide text-ink">SARA</p>
           <p className="text-[10px] uppercase tracking-[0.18em] text-muted">Workspace</p>
         </div>
       ) : null}
@@ -73,6 +71,13 @@ function SidebarContent({
     staleTime: 30_000,
   });
   const firstModel = modelsQuery.data?.models[0];
+
+  const projectsQuery = useQuery({
+    queryKey: ["projects"],
+    queryFn: () => api<{ projects: Project[] }>("/api/projects"),
+    staleTime: 15_000,
+  });
+  const projects = projectsQuery.data?.projects ?? [];
 
   const startNewChat = () => {
     void createConversation(firstModel?.id ?? "", firstModel?.provider ?? null).then(() => {
@@ -153,6 +158,57 @@ function SidebarContent({
           </NavLink>
         ) : null}
       </nav>
+
+      {!collapsed ? (
+        <div className="flex flex-col">
+          <div className="flex items-center justify-between px-2 pb-1.5">
+            <p className="text-[10px] font-semibold uppercase tracking-widest text-muted/80">
+              Projects
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                navigate("/projects");
+                onNavigate?.();
+              }}
+              className="rounded p-1 text-muted transition hover:bg-elevated hover:text-ink"
+              title="Manage projects"
+              aria-label="Manage projects"
+            >
+              <Plus className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <div className="max-h-44 space-y-0.5 overflow-y-auto pr-1">
+            {projects.length === 0 ? (
+              <p className="px-2 py-1 text-xs text-muted/70">No projects yet.</p>
+            ) : (
+              projects.map((project) => (
+                <button
+                  key={project.id}
+                  type="button"
+                  onClick={() => {
+                    navigate(`/projects/${project.id}`);
+                    onNavigate?.();
+                  }}
+                  title={project.name}
+                  className={cn(
+                    "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm transition",
+                    location.pathname === `/projects/${project.id}`
+                      ? "bg-elevated text-ink"
+                      : "text-muted hover:bg-elevated/60 hover:text-ink",
+                  )}
+                >
+                  <FolderKanban className="h-3.5 w-3.5 shrink-0 text-accent" />
+                  <span className="truncate">{project.name}</span>
+                  <span className="ml-auto shrink-0 text-[10px] text-muted/70">
+                    {project.conversation_count}
+                  </span>
+                </button>
+              ))
+            )}
+          </div>
+        </div>
+      ) : null}
 
       {!collapsed ? (
         <>
@@ -283,7 +339,7 @@ export function AppShell() {
         />
         <aside
           className={cn(
-            "absolute left-0 top-0 h-full w-[290px] border-r border-line/60 bg-surface shadow-panel transition-transform duration-200",
+            "absolute left-0 top-0 h-full w-[min(290px,86vw)] border-r border-line/60 bg-surface shadow-panel transition-transform duration-200",
             mobileOpen ? "translate-x-0" : "-translate-x-full",
           )}
         >
@@ -300,7 +356,7 @@ export function AppShell() {
       </div>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex items-center gap-3 border-b border-line/60 bg-bg/70 px-4 py-3 backdrop-blur md:hidden">
+        <header className="safe-top flex items-center gap-2.5 border-b border-line/60 bg-bg/70 px-3 py-2 backdrop-blur md:hidden">
           <button
             type="button"
             onClick={() => setMobileNav(true)}

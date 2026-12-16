@@ -121,16 +121,53 @@ async def test_api_keys_are_encrypted_and_masked(client, admin):
     assert "sk-super-secret" not in listing.text
 
 
-async def test_only_admins_can_manage_connections(client, admin, member):
-    blocked = await client.post(
+async def test_users_manage_their_own_connections(client, admin, member):
+    created = await client.post(
         "/api/providers",
         headers=auth(member["token"]),
-        json={"name": "nope", "provider_type": "ollama"},
+        json={
+            "name": "my-openai",
+            "provider_type": "openai",
+            "api_key": "sk-member-private-key",
+            "category": "external",
+        },
     )
-    assert blocked.status_code == 403
+    assert created.status_code == 201, created.text
 
-    readable = await client.get("/api/providers", headers=auth(member["token"]))
-    assert readable.status_code == 200
+    own = await client.get("/api/providers", headers=auth(member["token"]))
+    assert [row["name"] for row in own.json()["providers"]] == ["my-openai"]
+
+    # The administrator does not see the member's connection or its key.
+    admin_list = await client.get("/api/providers", headers=auth(admin["token"]))
+    assert admin_list.json()["providers"] == []
+    for method, path, body in (
+        ("POST", "/api/providers/my-openai/test", None),
+        ("PATCH", "/api/providers/my-openai", {"is_enabled": False}),
+        ("DELETE", "/api/providers/my-openai", None),
+    ):
+        response = await client.request(
+            method, path, headers=auth(admin["token"]), json=body
+        )
+        assert response.status_code == 404, (method, path, response.text)
+
+    # Two users can each own a connection with the same name.
+    second = await client.post(
+        "/api/providers",
+        headers=auth(admin["token"]),
+        json={
+            "name": "my-openai",
+            "provider_type": "openai",
+            "api_key": "sk-admin-private-key",
+            "category": "external",
+        },
+    )
+    assert second.status_code == 201, second.text
+
+    # The admin's own connection has its own registry view.
+    admin_models = await client.get("/api/models", headers=auth(admin["token"]))
+    assert admin_models.json()["models"] == []
+    member_models = await client.get("/api/models", headers=auth(member["token"]))
+    assert member_models.json()["models"] == []
 
 
 async def test_key_provider_test_verifies_chat_and_falls_back(client, admin, monkeypatch):

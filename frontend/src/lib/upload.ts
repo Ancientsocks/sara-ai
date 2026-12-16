@@ -5,6 +5,7 @@ import type { FileInfo } from "./types";
 export function uploadFile(
   file: File,
   onProgress?: (percent: number) => void,
+  projectId?: string | null,
 ): Promise<FileInfo> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
@@ -47,6 +48,7 @@ export function uploadFile(
 
     const form = new FormData();
     form.append("file", file);
+    if (projectId) form.append("project_id", projectId);
     xhr.send(form);
   });
 }

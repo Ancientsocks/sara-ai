@@ -67,18 +67,13 @@ async def admin(client):
 @pytest_asyncio.fixture
 async def member(client, admin):
     email, password = "member@example.com", "memberpass123"
+    # Public registration: the account is active immediately.
     response = await client.post("/auth/signup", json={"email": email, "password": password})
-    assert response.status_code == 202
-    users = await client.get("/api/admin/users", headers=auth(admin["token"]))
-    target = next(user for user in users.json()["users"] if user["email"] == email)
-    await client.patch(
-        f"/api/admin/users/{target['id']}",
-        headers=auth(admin["token"]),
-        json={"is_approved": True},
-    )
-    login = await client.post("/auth/login", json={"email": email, "password": password})
-    assert login.status_code == 200, login.text
-    return {"token": login.json()["access_token"], "user": login.json()["user"]}
+    assert response.status_code == 201, response.text
+    payload = response.json()
+    assert payload["user"]["is_approved"] is True
+    assert payload["user"]["is_admin"] is False
+    return {"token": payload["access_token"], "user": payload["user"]}
 
 
 @pytest_asyncio.fixture
