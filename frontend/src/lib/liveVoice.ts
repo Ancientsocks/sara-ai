@@ -13,8 +13,37 @@ import { useEffect, useRef, useState } from "react";
 
 import { api } from "./api";
 
-/** Served from /public so the browser loads it as a real module URL. */
-const CAPTURE_WORKLET_URL = "/pcm-capture.worklet.js";
+/** Worklet source, inlined as a Blob URL (see openCapture). */
+const CAPTURE_WORKLET_SOURCE = `
+class SaraPcmCapture extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.chunk = new Float32Array(1600);
+    this.offset = 0;
+  }
+
+  process(inputs) {
+    const channel = inputs[0] && inputs[0][0];
+    if (!channel) return true;
+    for (let index = 0; index < channel.length; index += 1) {
+      this.chunk[this.offset] = channel[index];
+      this.offset += 1;
+      if (this.offset === this.chunk.length) {
+        this.port.postMessage(this.chunk.slice(0));
+        this.offset = 0;
+      }
+    }
+    return true;
+  }
+}
+
+registerProcessor("sara-pcm-capture", SaraPcmCapture);
+`;
+
+function createWorkletUrl(): string {
+  const blob = new Blob([CAPTURE_WORKLET_SOURCE], { type: "application/javascript" });
+  return URL.createObjectURL(blob);
+}
 
 export type LiveStatus =
   | "idle"
@@ -124,7 +153,12 @@ async function openCapture(onChunk: (samples: Float32Array) => void): Promise<Ca
 
   const context = new AudioContext({ sampleRate: INPUT_RATE });
   if (context.state === "suspended") await context.resume();
-  await context.audioWorklet.addModule(CAPTURE_WORKLET_URL);
+  const workletUrl = createWorkletUrl();
+  try {
+    await context.audioWorklet.addModule(workletUrl);
+  } finally {
+    URL.revokeObjectURL(workletUrl);
+  }
 
   const source = context.createMediaStreamSource(stream);
   const node = new AudioWorkletNode(context, "sara-pcm-capture");
