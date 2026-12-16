@@ -1,6 +1,6 @@
 """User preferences and model performance tracking.
 
-Revision ID: 0003_user_preferences_performance
+Revision ID: 0003_user_preferences_perf
 Revises: 0002_model_verification
 Create Date: 2026-12-02
 """
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 
 from core.database import GUID
 
-revision = "0003_user_preferences_performance"
+revision = "0003_user_preferences_perf"
 down_revision = "0002_model_verification"
 branch_labels = None
 depends_on = None

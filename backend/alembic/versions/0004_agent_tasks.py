@@ -1,7 +1,7 @@
 """Agent task orchestration.
 
 Revision ID: 0004_agent_tasks
-Revises: 0003_user_preferences_performance
+Revises: 0003_user_preferences_perf
 Create Date: 2026-12-02
 """
 
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 from core.database import GUID
 
 revision = "0004_agent_tasks"
-down_revision = "0003_user_preferences_performance"
+down_revision = "0003_user_preferences_perf"
 branch_labels = None
 depends_on = None
 
