@@ -8,6 +8,7 @@ seeing each other's key, models or status.
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import socket
 import uuid
@@ -75,7 +76,7 @@ def _clean_extra(extra: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     return cleaned
 
 
-def _is_local_endpoint(url: Optional[str]) -> bool:
+async def _is_local_endpoint(url: Optional[str]) -> bool:
     if not url:
         return False
     parsed = urlparse(url)
@@ -93,7 +94,7 @@ def _is_local_endpoint(url: Optional[str]) -> bool:
         return True
     # Resolve hostnames that point at private space.
     try:
-        for info in socket.getaddrinfo(host, None):
+        for info in await asyncio.to_thread(socket.getaddrinfo, host, None):
             address = ipaddress.ip_address(info[4][0])
             if address.is_private or address.is_loopback or address.is_link_local:
                 return True
@@ -102,7 +103,7 @@ def _is_local_endpoint(url: Optional[str]) -> bool:
     return False
 
 
-def _guard_local_endpoint(base_url: Optional[str], provider_type: str) -> None:
+async def _guard_local_endpoint(base_url: Optional[str], provider_type: str) -> None:
     """Refuse server-side calls to private networks on a public deployment.
 
     This keeps a public user from probing or using the server host's own local
@@ -112,7 +113,7 @@ def _guard_local_endpoint(base_url: Optional[str], provider_type: str) -> None:
 
     if settings.local_providers_allowed:
         return
-    if provider_type == "ollama" or _is_local_endpoint(base_url):
+    if provider_type == "ollama" or await _is_local_endpoint(base_url):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={
@@ -175,7 +176,7 @@ async def create_provider(
     base_url = payload.base_url or spec.default_base_url
     if payload.provider_type == "custom" and not base_url:
         raise HTTPException(status_code=400, detail="A custom connection requires a base URL.")
-    _guard_local_endpoint(base_url, payload.provider_type)
+    await _guard_local_endpoint(base_url, payload.provider_type)
 
     extra = _clean_extra(payload.extra_config)
     if payload.category:
@@ -239,7 +240,7 @@ async def update_provider(
         merged = dict(provider.extra_config or {})
         merged["category"] = payload.category
         provider.extra_config = merged
-    _guard_local_endpoint(
+    await _guard_local_endpoint(
         provider.base_url or (PROVIDER_SPECS.get(provider.provider_type).default_base_url if PROVIDER_SPECS.get(provider.provider_type) else None),
         provider.provider_type,
     )

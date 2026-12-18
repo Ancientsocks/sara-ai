@@ -106,7 +106,7 @@ _MAX_REMOTE_BYTES = 10 * 1024 * 1024
 _REMOTE_TIMEOUT = 15.0
 
 
-def _is_safe_host(hostname: str) -> bool:
+async def _is_safe_host(hostname: str) -> bool:
     """Best-effort SSRF guard for fetching user-supplied document URLs."""
     if not hostname:
         return False
@@ -114,7 +114,7 @@ def _is_safe_host(hostname: str) -> bool:
     if lowered in {"localhost", "127.0.0.1", "::1", "0.0.0.0"}:
         return False
     try:
-        infos = socket.getaddrinfo(hostname, None)
+        infos = await asyncio.to_thread(socket.getaddrinfo, hostname, None)
     except socket.gaierror:
         return False
     for info in infos:
@@ -178,7 +178,7 @@ async def _fetch_remote_documents(text: str) -> List[Tuple[str, str]]:
         parsed = urlparse(url)
         if parsed.scheme not in {"http", "https"}:
             continue
-        if not _is_safe_host(parsed.hostname or ""):
+        if not await _is_safe_host(parsed.hostname or ""):
             continue
         # Skip our own upload/download endpoints; those are already extracted.
         if "/uploads/" in parsed.path:
@@ -199,7 +199,7 @@ async def _fetch_remote_documents(text: str) -> List[Tuple[str, str]]:
         content_type = (response.headers.get("content-type") or "").split(";")[0].strip()
         from services import document_service
 
-        extracted, _error = document_service.extract_bytes(data, filename, content_type)
+        extracted, _error = await asyncio.to_thread(document_service.extract_bytes, data, filename, content_type)
         if extracted:
             results.append((filename, extracted))
         if len(results) >= 5:
@@ -455,7 +455,7 @@ async def prepare_chat(session: AsyncSession, user: User, payload) -> PreparedCh
     )
     document_excerpts = bundle.get("context") or ""
     if remote_sources:
-        remote_excerpts = document_service.passages(remote_sources, focus, max_chars=4_000)
+        remote_excerpts = await asyncio.to_thread(document_service.passages, remote_sources, focus, max_chars=4_000)
         remote_context = document_service.build_context(remote_excerpts)
         if remote_context:
             document_excerpts = (document_excerpts + "\n\n" + remote_context).strip()

@@ -39,4 +39,5 @@ ENV UPLOAD_DIR=/uploads
 EXPOSE 10000
 
 # Render provides PORT (10000 by default).
-CMD ["sh", "-c", "alembic upgrade head && exec uvicorn main:app --host 0.0.0.0 --port ${PORT:-10000} --proxy-headers --forwarded-allow-ips '*'"]
+# Keep one worker: live voice tickets and rate limits are stored in process memory.
+CMD ["sh", "-c", "alembic upgrade head && exec uvicorn main:app --host 0.0.0.0 --port ${PORT:-10000} --workers 1 --proxy-headers --forwarded-allow-ips '*'"]

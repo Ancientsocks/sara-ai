@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import secrets
 import uuid
@@ -157,7 +158,7 @@ async def signup(
     user = User(
         email=email,
         email_lower=email_lower,
-        hashed_password=hash_password(payload.password),
+        hashed_password=await asyncio.to_thread(hash_password, payload.password),
         is_active=True,
         is_disabled=False,
         is_admin=bootstrap,
@@ -188,7 +189,7 @@ async def login(
     result = await db.execute(select(User).where(User.email_lower == email_lower))
     user = result.scalar_one_or_none()
 
-    if user is None or not verify_password(payload.password, user.hashed_password):
+    if user is None or not await asyncio.to_thread(verify_password, payload.password, user.hashed_password):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail={"error": "invalid_credentials", "message": "Incorrect email or password."},
@@ -402,7 +403,7 @@ async def _replace_password(
 ) -> Response:
     """Store a new password hash and rotate every existing session."""
 
-    user.hashed_password = hash_password(new_password)
+    user.hashed_password = await asyncio.to_thread(hash_password, new_password)
     user.has_password = True
     await auth_service.revoke_all_for_user(db, user.id)
     refresh, _ = await auth_service.issue_refresh_token(db, user)
@@ -453,7 +454,7 @@ async def change_password(
                 "message": "This account has no password yet. Use set password instead.",
             },
         )
-    if not verify_password(payload.current_password, user.hashed_password):
+    if not await asyncio.to_thread(verify_password, payload.current_password, user.hashed_password):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={"error": "invalid_password", "message": "The current password is incorrect."},

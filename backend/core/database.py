@@ -43,8 +43,19 @@ class Base(DeclarativeBase):
 
 
 _connect_args: dict = {}
+_engine_kwargs: dict = {}
 if settings.database_url.startswith("sqlite"):
     _connect_args = {"check_same_thread": False}
+else:
+    # Bound PostgreSQL connect time so a slow or unreachable database cannot
+    # hold a request for the asyncpg default (60 seconds).
+    _connect_args = {"timeout": 10}
+    _engine_kwargs = {
+        "pool_size": 5,
+        "max_overflow": 10,
+        "pool_recycle": 300,
+        "pool_timeout": 30,
+    }
 
 engine = create_async_engine(
     settings.database_url,
@@ -52,6 +63,7 @@ engine = create_async_engine(
     future=True,
     pool_pre_ping=True,
     connect_args=_connect_args,
+    **_engine_kwargs,
 )
 
 SessionLocal = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)

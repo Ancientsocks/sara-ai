@@ -29,6 +29,7 @@ logger = logging.getLogger("sara.documents.index")
 
 MAX_INDEXED_CHARS = 200_000
 MAX_CHUNKS = 400
+EMBED_BATCH_SIZE = 16
 _WORD = re.compile(r"[a-z0-9][a-z0-9'-]{1,}")
 _STOPWORDS = {
     "the", "and", "for", "are", "but", "not", "you", "with", "this", "that",
@@ -92,14 +93,19 @@ async def index_document(session: AsyncSession, row: UploadedFile) -> Dict[str, 
     row.extracted_text = extracted.text[:MAX_INDEXED_CHARS]
     row.extraction_message = (extracted.warning or "")[:255] or None
 
-    chunks = document_service.chunk_pages(extracted.pages)[:MAX_CHUNKS]
+    chunks = (await asyncio.to_thread(document_service.chunk_pages, extracted.pages))[:MAX_CHUNKS]
     if not chunks:
         row.extracted_text = None
         row.extraction_message = "No readable text could be extracted from this file."
         await session.flush()
         return {"ok": False, "message": row.extraction_message, "page_count": extracted.page_count, "chunk_count": 0}
 
-    vectors = await embeddings.embed_texts([chunk["content"] for chunk in chunks])
+    vectors: List[List[float]] = []
+    for start in range(0, len(chunks), EMBED_BATCH_SIZE):
+        batch = chunks[start : start + EMBED_BATCH_SIZE]
+        vectors.extend(
+            await embeddings.embed_texts([chunk["content"] for chunk in batch])
+        )
     model_name = embeddings.model_name()
     for chunk, vector in zip(chunks, vectors):
         session.add(
@@ -231,7 +237,7 @@ async def retrieve_context(
     names = {row.id: row.filename for row in rows}
     contents = [chunk.content for chunk in chunks]
     query_terms = _terms(query)
-    lexical = _bm25_scores(contents, query_terms)
+    lexical = await asyncio.to_thread(_bm25_scores, contents, query_terms)
     max_lexical = max(lexical) or 1.0
 
     semantic = [0.0] * len(chunks)

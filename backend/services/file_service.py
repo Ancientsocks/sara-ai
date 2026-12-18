@@ -7,6 +7,7 @@ authorisation from the API.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import re
@@ -94,7 +95,7 @@ async def save_upload(
                             "message": f"Files may not exceed {settings.max_upload_size_mb} MB.",
                         },
                     )
-                handle.write(chunk)
+                await asyncio.to_thread(handle.write, chunk)
     except Exception:
         destination.unlink(missing_ok=True)
         raise

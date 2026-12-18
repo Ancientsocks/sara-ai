@@ -6,6 +6,7 @@ shell, filesystem-write or arbitrary-code tool.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import hashlib
@@ -110,14 +111,14 @@ class FileAgent(BaseAgent):
                 "filename": row.filename,
                 "content_type": row.content_type,
                 "file_size": row.file_size,
-                "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                "sha256": hashlib.sha256(await asyncio.to_thread(path.read_bytes)).hexdigest(),
                 "uploaded_at": row.created_at.isoformat(),
             }
 
         if operation in {"encode_base64", "multimodal"}:
             if row.file_size > 5 * 1024 * 1024:
                 raise AgentError("Files larger than 5 MB cannot be returned inline.")
-            encoded = base64.b64encode(path.read_bytes()).decode("ascii")
+            encoded = base64.b64encode(await asyncio.to_thread(path.read_bytes)).decode("ascii")
             if operation == "multimodal":
                 return {
                     "task": task,
